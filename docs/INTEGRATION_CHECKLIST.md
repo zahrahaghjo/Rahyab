@@ -1,0 +1,12 @@
+# Integration checklist
+- [ ] Everyone can run frontend/backend locally.
+- [ ] PostgreSQL starts with Docker Compose.
+- [ ] API contract and ERD agreed.
+- [ ] Auth/login and role enforcement work.
+- [ ] Trips and cases CRUD/visibility work.
+- [ ] Chat history, SSE delta/end/error work.
+- [ ] Internal notes hidden from passengers.
+- [ ] Found items and matching work.
+- [ ] Reservation concurrency prevents double booking.
+- [ ] Cancel and handover work.
+- [ ] Full demo passes from a fresh clone.
