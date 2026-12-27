@@ -1,9 +1,9 @@
-"""initial database schema"""
+"""create initial database schema"""
 from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = 'ebc0a947fdd2'
+revision: str = 'ecc99175d3cf'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -15,7 +15,6 @@ def upgrade() -> None:
     sa.Column('password_hash', sa.String(length=255), nullable=False),
     sa.Column('role', sa.String(length=30), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("role IN ('passenger', 'agent', 'admin')", name='ck_users_role'),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_users_username'), 'users', ['username'], unique=True)
@@ -27,21 +26,6 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('plate_number')
     )
-    op.create_table('found_items',
-    sa.Column('id', sa.Uuid(), nullable=False),
-    sa.Column('vehicle_id', sa.Uuid(), nullable=True),
-    sa.Column('item_type', sa.String(length=100), nullable=False),
-    sa.Column('description', sa.Text(), nullable=False),
-    sa.Column('location', sa.String(length=255), nullable=False),
-    sa.Column('private_marker', sa.Text(), nullable=False),
-    sa.Column('status', sa.String(length=30), server_default='free', nullable=False),
-    sa.Column('found_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("status IN ('free', 'reserved', 'delivered')", name='ck_found_items_status'),
-    sa.ForeignKeyConstraint(['vehicle_id'], ['vehicles.id'], ondelete='RESTRICT'),
-    sa.PrimaryKeyConstraint('id')
-    )
-    op.create_index(op.f('ix_found_items_vehicle_id'), 'found_items', ['vehicle_id'], unique=False)
     op.create_table('trips',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('passenger_id', sa.Uuid(), nullable=False),
@@ -49,7 +33,6 @@ def upgrade() -> None:
     sa.Column('driver_name', sa.String(length=150), nullable=True),
     sa.Column('started_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('ended_at', sa.DateTime(timezone=True), nullable=True),
-    sa.CheckConstraint('ended_at IS NULL OR ended_at >= started_at', name='ck_trips_valid_time_range'),
     sa.ForeignKeyConstraint(['passenger_id'], ['users.id'], ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['vehicle_id'], ['vehicles.id'], ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id')
@@ -63,12 +46,8 @@ def upgrade() -> None:
     sa.Column('assigned_agent_id', sa.Uuid(), nullable=True),
     sa.Column('item_type', sa.String(length=100), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
-    sa.Column('status', sa.String(length=30), server_default='ai_handling', nullable=False),
-    sa.Column('assignment_version', sa.Integer(), server_default='0', nullable=False),
+    sa.Column('status', sa.String(length=30), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("status IN ('ai_handling', 'waiting_agent', 'in_progress', 'closed')", name='ck_cases_status'),
-    sa.CheckConstraint('assignment_version >= 0', name='ck_cases_assignment_version_non_negative'),
     sa.ForeignKeyConstraint(['assigned_agent_id'], ['users.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['passenger_id'], ['users.id'], ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['trip_id'], ['trips.id'], ondelete='RESTRICT'),
@@ -80,66 +59,36 @@ def upgrade() -> None:
     op.create_table('found_reports',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('tracking_code', sa.String(length=50), nullable=False),
-    sa.Column('found_item_id', sa.Uuid(), nullable=False),
-    sa.Column('vehicle_id', sa.Uuid(), nullable=True),
+    sa.Column('trip_id', sa.Uuid(), nullable=False),
     sa.Column('item_type', sa.String(length=100), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
     sa.Column('location', sa.String(length=255), nullable=False),
     sa.Column('found_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('status', sa.String(length=30), server_default='active', nullable=False),
+    sa.Column('private_marker', sa.Text(), nullable=False),
+    sa.Column('status', sa.String(length=30), nullable=False),
     sa.Column('merged_into_id', sa.Uuid(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("(status = 'merged' AND merged_into_id IS NOT NULL) OR (status = 'active' AND merged_into_id IS NULL)", name='ck_found_reports_merge_consistency'),
-    sa.CheckConstraint("status IN ('active', 'merged')", name='ck_found_reports_status'),
+    sa.CheckConstraint("(status = 'merged' AND merged_into_id IS NOT NULL) OR (status != 'merged' AND merged_into_id IS NULL)", name='ck_found_reports_merge_consistency'),
+    sa.CheckConstraint("status IN ('open', 'reserved', 'delivered', 'merged')", name='ck_found_reports_status'),
     sa.CheckConstraint('merged_into_id IS NULL OR merged_into_id != id', name='ck_found_reports_no_self_merge'),
-    sa.ForeignKeyConstraint(['found_item_id'], ['found_items.id'], ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['merged_into_id'], ['found_reports.id'], ondelete='RESTRICT'),
-    sa.ForeignKeyConstraint(['vehicle_id'], ['vehicles.id'], ondelete='RESTRICT'),
+    sa.ForeignKeyConstraint(['trip_id'], ['trips.id'], ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index(op.f('ix_found_reports_found_item_id'), 'found_reports', ['found_item_id'], unique=False)
     op.create_index(op.f('ix_found_reports_tracking_code'), 'found_reports', ['tracking_code'], unique=True)
-    op.create_index(op.f('ix_found_reports_vehicle_id'), 'found_reports', ['vehicle_id'], unique=False)
+    op.create_index(op.f('ix_found_reports_trip_id'), 'found_reports', ['trip_id'], unique=False)
     op.create_table('case_history',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('case_id', sa.Uuid(), nullable=False),
     sa.Column('actor_id', sa.Uuid(), nullable=True),
-    sa.Column('from_agent_id', sa.Uuid(), nullable=True),
-    sa.Column('to_agent_id', sa.Uuid(), nullable=True),
     sa.Column('event_type', sa.String(length=100), nullable=False),
-    sa.Column('idempotency_key', sa.String(length=100), nullable=True),
     sa.Column('reason', sa.Text(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['actor_id'], ['users.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['case_id'], ['cases.id'], ondelete='RESTRICT'),
-    sa.ForeignKeyConstraint(['from_agent_id'], ['users.id'], ondelete='SET NULL'),
-    sa.ForeignKeyConstraint(['to_agent_id'], ['users.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_case_history_case_id'), 'case_history', ['case_id'], unique=False)
-    op.create_index('uq_case_history_idempotency', 'case_history', ['case_id', 'idempotency_key'], unique=True, postgresql_where=sa.text('idempotency_key IS NOT NULL'))
-    op.create_table('case_summaries',
-    sa.Column('id', sa.Uuid(), nullable=False),
-    sa.Column('case_id', sa.Uuid(), nullable=False),
-    sa.Column('created_by_id', sa.Uuid(), nullable=True),
-    sa.Column('reviewed_by_id', sa.Uuid(), nullable=True),
-    sa.Column('content', sa.Text(), nullable=False),
-    sa.Column('suggested_question', sa.Text(), nullable=True),
-    sa.Column('source_message_count', sa.Integer(), server_default='0', nullable=False),
-    sa.Column('version', sa.Integer(), server_default='0', nullable=False),
-    sa.Column('status', sa.String(length=20), server_default='draft', nullable=False),
-    sa.Column('reviewed_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("status IN ('draft', 'stale', 'approved', 'rejected')", name='ck_case_summaries_status'),
-    sa.CheckConstraint('source_message_count >= 0', name='ck_case_summaries_message_count'),
-    sa.CheckConstraint('version >= 0', name='ck_case_summaries_version'),
-    sa.ForeignKeyConstraint(['case_id'], ['cases.id'], ondelete='RESTRICT'),
-    sa.ForeignKeyConstraint(['created_by_id'], ['users.id'], ondelete='SET NULL'),
-    sa.ForeignKeyConstraint(['reviewed_by_id'], ['users.id'], ondelete='SET NULL'),
-    sa.PrimaryKeyConstraint('id')
-    )
-    op.create_index(op.f('ix_case_summaries_case_id'), 'case_summaries', ['case_id'], unique=False)
     op.create_table('messages',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('case_id', sa.Uuid(), nullable=False),
@@ -148,12 +97,9 @@ def upgrade() -> None:
     sa.Column('visibility', sa.String(length=20), server_default='public', nullable=False),
     sa.Column('content', sa.Text(), nullable=False),
     sa.Column('client_message_id', sa.String(length=100), nullable=True),
-    sa.Column('stream_status', sa.String(length=20), server_default='completed', nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint("(role IN ('assistant', 'system') AND sender_id IS NULL) OR (role IN ('passenger', 'agent') AND sender_id IS NOT NULL)", name='ck_messages_sender_role'),
-    sa.CheckConstraint("role = 'assistant' OR stream_status = 'completed'", name='ck_messages_non_assistant_stream_completed'),
     sa.CheckConstraint("role IN ('passenger', 'agent', 'assistant', 'system')", name='ck_messages_role'),
-    sa.CheckConstraint("stream_status IN ('streaming', 'completed', 'cancelled', 'failed')", name='ck_messages_stream_status'),
     sa.CheckConstraint("visibility = 'public' OR role = 'agent'", name='ck_messages_internal_agent_only'),
     sa.CheckConstraint("visibility IN ('public', 'internal')", name='ck_messages_visibility'),
     sa.ForeignKeyConstraint(['case_id'], ['cases.id'], ondelete='RESTRICT'),
@@ -164,52 +110,40 @@ def upgrade() -> None:
     op.create_index('uq_messages_case_client_message', 'messages', ['case_id', 'client_message_id'], unique=True, postgresql_where=sa.text('client_message_id IS NOT NULL'))
     op.create_table('reservations',
     sa.Column('id', sa.Uuid(), nullable=False),
-    sa.Column('found_item_id', sa.Uuid(), nullable=False),
-    sa.Column('found_report_id', sa.Uuid(), nullable=True),
+    sa.Column('found_report_id', sa.Uuid(), nullable=False),
     sa.Column('agent_id', sa.Uuid(), nullable=False),
     sa.Column('case_id', sa.Uuid(), nullable=False),
-    sa.Column('status', sa.String(length=30), server_default='active', nullable=False),
-    sa.Column('reason', sa.Text(), nullable=False),
+    sa.Column('status', sa.String(length=30), nullable=False),
+    sa.Column('reason', sa.Text(), nullable=True),
     sa.Column('cancelled_reason', sa.Text(), nullable=True),
     sa.Column('reserved_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('cancelled_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('delivered_at', sa.DateTime(timezone=True), nullable=True),
-    sa.CheckConstraint("(status != 'cancelled') OR (cancelled_reason IS NOT NULL AND cancelled_at IS NOT NULL)", name='ck_reservations_cancel_requires_reason'),
-    sa.CheckConstraint("(status != 'delivered') OR (delivered_at IS NOT NULL)", name='ck_reservations_deliver_requires_time'),
     sa.CheckConstraint("status IN ('active', 'cancelled', 'delivered')", name='ck_reservations_status'),
     sa.ForeignKeyConstraint(['agent_id'], ['users.id'], ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['case_id'], ['cases.id'], ondelete='RESTRICT'),
-    sa.ForeignKeyConstraint(['found_item_id'], ['found_items.id'], ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['found_report_id'], ['found_reports.id'], ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index(op.f('ix_reservations_agent_id'), 'reservations', ['agent_id'], unique=False)
     op.create_index(op.f('ix_reservations_case_id'), 'reservations', ['case_id'], unique=False)
-    op.create_index(op.f('ix_reservations_found_item_id'), 'reservations', ['found_item_id'], unique=False)
     op.create_index(op.f('ix_reservations_found_report_id'), 'reservations', ['found_report_id'], unique=False)
     op.create_index('uq_reservations_active_case', 'reservations', ['case_id'], unique=True, postgresql_where=sa.text("status = 'active'"))
-    op.create_index('uq_reservations_active_found_item', 'reservations', ['found_item_id'], unique=True, postgresql_where=sa.text("status = 'active'"))
+    op.create_index('uq_reservations_active_report', 'reservations', ['found_report_id'], unique=True, postgresql_where=sa.text("status = 'active'"))
     # ### end Alembic commands ###
 def downgrade() -> None:
     # ### commands auto generated by Alembic - please adjust! ###
-    op.drop_index('uq_reservations_active_found_item', table_name='reservations', postgresql_where=sa.text("status = 'active'"))
+    op.drop_index('uq_reservations_active_report', table_name='reservations', postgresql_where=sa.text("status = 'active'"))
     op.drop_index('uq_reservations_active_case', table_name='reservations', postgresql_where=sa.text("status = 'active'"))
     op.drop_index(op.f('ix_reservations_found_report_id'), table_name='reservations')
-    op.drop_index(op.f('ix_reservations_found_item_id'), table_name='reservations')
     op.drop_index(op.f('ix_reservations_case_id'), table_name='reservations')
-    op.drop_index(op.f('ix_reservations_agent_id'), table_name='reservations')
     op.drop_table('reservations')
     op.drop_index('uq_messages_case_client_message', table_name='messages', postgresql_where=sa.text('client_message_id IS NOT NULL'))
     op.drop_index(op.f('ix_messages_case_id'), table_name='messages')
     op.drop_table('messages')
-    op.drop_index(op.f('ix_case_summaries_case_id'), table_name='case_summaries')
-    op.drop_table('case_summaries')
-    op.drop_index('uq_case_history_idempotency', table_name='case_history', postgresql_where=sa.text('idempotency_key IS NOT NULL'))
     op.drop_index(op.f('ix_case_history_case_id'), table_name='case_history')
     op.drop_table('case_history')
-    op.drop_index(op.f('ix_found_reports_vehicle_id'), table_name='found_reports')
+    op.drop_index(op.f('ix_found_reports_trip_id'), table_name='found_reports')
     op.drop_index(op.f('ix_found_reports_tracking_code'), table_name='found_reports')
-    op.drop_index(op.f('ix_found_reports_found_item_id'), table_name='found_reports')
     op.drop_table('found_reports')
     op.drop_index(op.f('ix_cases_trip_id'), table_name='cases')
     op.drop_index(op.f('ix_cases_passenger_id'), table_name='cases')
@@ -218,8 +152,6 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_trips_vehicle_id'), table_name='trips')
     op.drop_index(op.f('ix_trips_passenger_id'), table_name='trips')
     op.drop_table('trips')
-    op.drop_index(op.f('ix_found_items_vehicle_id'), table_name='found_items')
-    op.drop_table('found_items')
     op.drop_table('vehicles')
     op.drop_index(op.f('ix_users_username'), table_name='users')
     op.drop_table('users')
