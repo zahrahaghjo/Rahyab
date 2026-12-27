@@ -21,9 +21,15 @@ class FoundReport(Base):
         String(50),
         unique=True,nullable=False,index=True)
 
-    trip_id: Mapped[uuid.UUID] = mapped_column(
+    found_item_id: Mapped[uuid.UUID] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey("found_items.id", ondelete="RESTRICT"),
+    nullable=False,
+    index=True)
+
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("trips.id", ondelete="RESTRICT"), nullable=False, index=True)
+        ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=True, index=True)
 
     item_type: Mapped[str] = mapped_column(
         String(100), nullable=False)
@@ -37,11 +43,8 @@ class FoundReport(Base):
     found_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False)
 
-    private_marker: Mapped[str] = mapped_column(
-        Text, nullable=False)
-
     status: Mapped[str] = mapped_column(
-        String(30), nullable=False, default="open" )
+        String(30), nullable=False, default="active",server_default="active" )
 
     merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
@@ -53,7 +56,7 @@ class FoundReport(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('open', 'reserved', 'delivered', 'merged')",
+            "status IN ('active', 'merged')",
             name="ck_found_reports_status",
         ),
         CheckConstraint(
@@ -62,7 +65,7 @@ class FoundReport(Base):
         ),
         CheckConstraint(
             "(status = 'merged' AND merged_into_id IS NOT NULL) "
-            "OR (status != 'merged' AND merged_into_id IS NULL)",
+            "OR (status = 'active' AND merged_into_id IS NULL)",
             name="ck_found_reports_merge_consistency",
         ),
     )
