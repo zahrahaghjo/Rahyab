@@ -1,3 +1,5 @@
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
 :root {
   font-family: Tahoma, 'Segoe UI', sans-serif;
   color: #172b3a;

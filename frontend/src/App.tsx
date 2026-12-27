@@ -18,7 +18,12 @@ export default function App() {
       <section className="hero">
         <div className="mark">ر</div>
         <p className="eyebrow">RAHYAB · LOST & FOUND</p>
-        <h1>راه‌یاب</h1>
+        <h1>ره یاب</h1>
+        <div className="flex items-center justify-center bg-slate-100">
+          <h1 className="text-3xl font-bold text-blue-600">
+            Tailwind is working
+          </h1>
+        </div>
         <p className="sub">سامانه مدیریت و پیگیری اشیای گمشده</p>
         <div className={`status ${state}`}>
           <i />
