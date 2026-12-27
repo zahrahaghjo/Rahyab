@@ -32,13 +32,13 @@ def build_error_response(
     details: Any = None,
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
-    
+
     error_detail = ErrorDetail(
         code=code,
         message=message,
         details=details
     )
-    
+
     error_response = ErrorResponse(error=error_detail)
 
     return JSONResponse(
