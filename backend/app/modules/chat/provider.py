@@ -1,11 +1,13 @@
 """Delegate generation and provider selection to the shared AI module."""
 
+from collections.abc import Callable
 from contextlib import aclosing
 
 
-async def generate(case_id, history):
+async def generate(case_id, history, *, on_attempt: Callable[[int], None]):
     # Keep history and saved messages available if AI is not installed yet.
     from app.ai.factory import open_provider
+    from app.ai.retry import RetryPolicy
     from app.ai.schemas import ConversationContext, PublicMessage
     from app.ai.service import stream_follow_up
 
@@ -17,7 +19,12 @@ async def generate(case_id, history):
     )
     async with open_provider() as provider:
         async with aclosing(
-            stream_follow_up(context, provider, expected_case_id=case_id)
+            stream_follow_up(
+                context,
+                provider,
+                expected_case_id=case_id,
+                retry=RetryPolicy(on_attempt=on_attempt),
+            )
         ) as chunks:
             async for chunk in chunks:
                 yield chunk

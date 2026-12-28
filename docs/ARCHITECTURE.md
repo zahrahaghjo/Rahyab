@@ -60,6 +60,11 @@ The selected design is a modular monolith: it keeps one database transaction bou
 
 The frontend talks to the same backend in mock and real-provider modes. The offline mock emits a chunk each second and completes in about four seconds; it must be cancellable after chunk two. Support-note writes remain available while four independent mock chats stream. Log per chat: first-delta latency, total response time, request count, and estimated input/output tokens. Tests must not need internet or an API key.
 
+For each new assistant reply, `requests` counts provider attempts started by
+`RetryPolicy.on_attempt`, including safe retries before the first delta. Failure
+or cancellation preserves the count reached so far. A failure before the first
+attempt counts as zero. Replaying a stored reply creates no generation log.
+
 The summary token estimator follows the brief: for each word, round its character length divided by four up; count every punctuation mark as one token; add four tokens per message and three per full request. The 180-token cap includes the system prompt. Trimming must preserve an early distinguishing detail and the newest correction.
 
 Optional real AI integration may use an OpenAI-compatible provider such as OpenRouter or Liara with backend-only environment variables for base URL, model ID, and API key. Real-provider smoke checks are separate from offline tests; delivery runs in mock mode without secrets.
