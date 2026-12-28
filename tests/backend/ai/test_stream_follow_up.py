@@ -204,3 +204,40 @@ async def test_invalid_context_fails_before_stream_creation():
         with pytest.raises(AIContextError):
             await anext(stream_follow_up(invalid, provider))
     assert provider.calls == []
+
+
+@pytest.mark.parametrize("parts", [("کجا؟ چه رنگی?",), ("کجا؟", " چه رنگی?")])
+async def test_question_limit_is_independent_of_chunk_boundaries(parts):
+    provider = RecordingProvider(*parts)
+    received = []
+    with pytest.raises(AIInvalidResponseError):
+        async for part in stream_follow_up(conversation(), provider):
+            received.append(part)
+    assert received == list(parts[:-1])
+    assert provider.closed
+
+
+async def test_iterator_close_failure_preserves_service_validation_error():
+    class InvalidIterator:
+        closed = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return 42
+
+        async def aclose(self):
+            self.closed = True
+            raise RuntimeError("synthetic-close-detail")
+
+    iterator = InvalidIterator()
+
+    class Provider(MockProvider):
+        def stream(self, messages):
+            return iterator
+
+    with pytest.raises(AIInvalidResponseError) as caught:
+        await anext(stream_follow_up(conversation(), Provider()))
+    assert iterator.closed
+    assert caught.value.__context__ is None

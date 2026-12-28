@@ -8,7 +8,7 @@ import httpx
 from app.ai.config import AISettings
 from app.ai.mock_provider import MockProvider
 from app.ai.openai_provider import OpenAIProvider
-from app.ai.provider import AIProvider
+from app.ai.provider import AIProvider, closing_resource
 
 
 @asynccontextmanager
@@ -21,7 +21,11 @@ async def open_provider(
         yield MockProvider()
         return
 
-    manager = nullcontext(client) if client is not None else httpx.AsyncClient(timeout=30.0)
+    manager = (
+        nullcontext(client)
+        if client is not None
+        else closing_resource(httpx.AsyncClient(timeout=30.0))
+    )
     async with manager as http:
         yield OpenAIProvider(
             base_url=config.llm_base_url,

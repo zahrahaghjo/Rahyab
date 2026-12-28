@@ -7,24 +7,48 @@ from typing import Any
 
 import httpx
 
-from app.ai.exceptions import AIInvalidResponseError, AIProviderError, AITimeoutError
+from app.ai.exceptions import (
+    AIInvalidResponseError,
+    AIProviderError,
+    AITimeoutError,
+    ProviderFailure,
+)
+from app.ai.provider import closing_resource
 from app.ai.schemas import ModelMessage
 
 
-_REQUEST_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, UnicodeError, json.JSONDecodeError)
+_REQUEST_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, UnicodeError)
 
 
 def _safe_error(exc: Exception) -> AIProviderError:
     """Raise the returned error outside the handler to discard sensitive exception chains."""
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return AITimeoutError()
-    if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError, httpx.DecodingError)):
+    if isinstance(exc, (UnicodeDecodeError, httpx.DecodingError)):
         return AIInvalidResponseError()
-    return AIProviderError()
+    if isinstance(exc, httpx.CloseError):
+        return AIProviderError(category=ProviderFailure.CLEANUP)
+    if isinstance(exc, (httpx.NetworkError, httpx.RemoteProtocolError, OSError)):
+        return AIProviderError(category=ProviderFailure.NETWORK)
+    return AIProviderError(category=ProviderFailure.REQUEST)
+
+
+def _status_error(status: int) -> AIProviderError:
+    if status in (401, 403):
+        return AIProviderError(category=ProviderFailure.ACCESS)
+    if status == 429:
+        return AIProviderError(category=ProviderFailure.RATE_LIMIT)
+    if 500 <= status < 600:
+        return AIProviderError(category=ProviderFailure.SERVER)
+    return AIProviderError(category=ProviderFailure.REQUEST)
 
 
 def _choice(data: str | bytes) -> dict[str, Any] | None:
-    payload = json.loads(data)
+    try:
+        payload = json.loads(data)
+    except (ValueError, RecursionError):
+        # Drop the decoder's input before raising a public error.
+        payload = None
     if not isinstance(payload, dict):
         raise AIInvalidResponseError()
     if payload.get("error") is not None:
@@ -48,6 +72,10 @@ async def _events(response: httpx.Response) -> AsyncIterator[str]:
     async for line in response.aiter_lines():
         if line.startswith("data:"):
             parts.append(line[5:].removeprefix(" "))
+        elif line.startswith("event:") and line[6:].strip() == "error":
+            raise AIProviderError()
+        elif line and not line.startswith((":", "event:", "id:", "retry:")):
+            raise AIInvalidResponseError()
         elif not line and parts:
             data = "\n".join(parts)
             parts.clear()
@@ -81,19 +109,31 @@ class OpenAIProvider:
             "stream": stream,
         }
         headers = {"Authorization": f"Bearer {self._api_key}"}
+        # Guard direct construction too. HTTPX can log the request URL.
+        url = httpx.URL(self._url)
+        if url.userinfo or url.query or url.fragment:
+            raise AIProviderError(category=ProviderFailure.REQUEST)
         # HTTPX defaults to zero transport retries.
         manager = (
             nullcontext(self._client)
             if self._client is not None
-            else httpx.AsyncClient(timeout=30.0)
+            else closing_resource(httpx.AsyncClient(timeout=30.0))
         )
         async with manager as client:
-            async with client.stream(
-                "POST", self._url, json=body, headers=headers, follow_redirects=False
-            ) as response:
+            request = client.build_request("POST", url, json=body, headers=headers)
+            response = await client.send(request, stream=True, follow_redirects=False)
+            async with closing_resource(response):
                 if not response.is_success:
-                    raise AIProviderError()
-                yield response
+                    raise _status_error(response.status_code)
+                try:
+                    yield response
+                except AIProviderError:
+                    raise
+                except Exception:
+                    # HTTPX also closes the response while reading the last byte.
+                    if not response.is_closed:
+                        raise
+                    raise httpx.CloseError("Response cleanup failed.") from None
 
     async def complete(self, messages: Sequence[ModelMessage]) -> str:
         try:

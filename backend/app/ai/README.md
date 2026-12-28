@@ -1,4 +1,4 @@
-# AI providers and follow-up generation (Trello 10.1–10.5)
+# AI providers and follow-up generation (Trello 10.1–10.6)
 
 This package defines the boundary for passenger follow-up questions and support
 summaries. The module implements provider selection and both follow-up generation modes.
@@ -68,6 +68,7 @@ and inject the provider into Chat. A standalone call looks like this:
 from app.ai.factory import open_provider
 from app.ai.service import generate_follow_up
 
+
 async def draft_reply(authorized_context):
     async with open_provider() as provider:
         return await generate_follow_up(authorized_context, provider)
@@ -95,7 +96,7 @@ rejects mixed case IDs. Provider errors propagate without retries.
 
 The prompt requests one useful missing detail in Persian. **Proposed for team
 review:** when the report is sufficient, acknowledge it briefly without a question,
-status change or implied action. In non-streaming mode, non-text, blank replies and replies containing
+status change or implied action. In both modes, non-text, blank replies and replies containing
 more than one question mark (Persian or ASCII) raise `AIInvalidResponseError`.
 Punctuation alone cannot establish the number or relevance of questions.
 
@@ -169,7 +170,10 @@ Invalid context raises `AIContextError` before contacting the provider. Non-text
 chunks or exhaustion without non-whitespace content raise `AIInvalidResponseError`.
 Whitespace may already have reached the caller. Provider errors propagate even
 after partial output. The provider must detect truncated responses. Streaming
-does not validate the overall question count or semantic quality.
+counts Persian and ASCII question marks across fragments without buffering.
+A second mark rejects the entire offending fragment and fails the attempt.
+Already delivered fragments cannot be recalled. No text is rewritten.
+This heuristic can reject repeated punctuation and miss compound questions.
 
 Chat owns request deduplication, endpoints, SSE formatting, assignment checks,
 stream status and persistence. **Normal exhaustion alone never authorizes
@@ -180,6 +184,42 @@ emitting the event. Early exit, failure and cancellation cannot complete a reply
 Offline tests exercise the service and overlapping conversations. A04 and A12
 still need FastAPI and PostgreSQL integration tests for takeover, disconnect,
 persistence and concurrent support work during four live streams.
+
+## Failure handling (10.6)
+
+The AI layer raises Python exceptions. For `AIProviderError` and subclasses,
+`exc.category` is a `ProviderFailure` value safe for diagnostics. Never log raw
+exceptions from external libraries, request data, response bodies or credentials.
+No category triggers a retry. A missing first delta does not prove that the
+provider did not receive or process the request.
+
+| Failure | Exception / category | Caller action | Future retry consideration | Stream effect |
+| --- | --- | --- | --- | --- |
+| Missing or invalid real settings | Pydantic `ValidationError` | Fix deployment settings | Only after correction | No request |
+| Invalid or mixed-case snapshot | `AIContextError` | Check authorized loader | Rebuild valid input first | No request |
+| Provider 401/403 | `AIProviderError` / `access` | Check service credentials and permissions | Fix access first | Failed before text |
+| Unexpected redirect or other rejected request | `AIProviderError` / `request` | Check URL, model and request | Investigate first | Failed before text |
+| HTTP 429 | `AIProviderError` / `rate_limit` | Report throttling internally | Consider only after limits allow | Failed before text |
+| HTTP 5xx | `AIProviderError` / `server` | Report upstream failure | Potentially transient, verify replay safety | Failed before text |
+| DNS, network, protocol interruption | `AIProviderError` / `network` | Record transport failure | Delivery may be uncertain | May have partial text |
+| Connect or read timeout | `AITimeoutError` / `timeout` | Record timeout | Check delivery and attempt state first | May have partial text |
+| Invalid JSON, malformed event, missing finish, empty or invalid text | `AIInvalidResponseError` / `invalid_response` | Reject output | Investigate before regeneration | Discard as a complete reply |
+| Provider error event or unspecified failure | `AIProviderError` / `unknown` | Treat as failure | No blind replay | May have partial text |
+| Standalone close failure | `AIProviderError` / `cleanup` | Investigate resource lifecycle | No automatic replay | No successful completion |
+| Stop, disconnect or takeover | `asyncio.CancelledError` or explicit close | Mark cancelled and propagate cancellation | No replay on takeover | Stop delivery |
+
+A secondary close failure preserves the original error or cancellation.
+Chat must distinguish stop, disconnect and takeover using its own attempt state.
+A claim invalidates the attempt even if the provider finishes late.
+
+- **Before SSE headers:** Chat handles errors through the shared HTTP envelope.
+  Provider access failures concern backend credentials, never passenger login.
+- **After headers, including before the first delta:** mark a failed attempt
+  incomplete. If connected, use the contracted SSE `error` event with a safe
+  `AI_PROVIDER_ERROR` message for provider failures. Do not send raw exceptions.
+- **After partial output:** keep the accepted passenger message. Never publish
+  a failed or cancelled reply as completed or emit `message_end`. Any later
+  explicit retry must reference the existing passenger message.
 
 ## Provider resource ownership
 
@@ -294,7 +334,8 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
 | 10.3 | Application configuration and provider selection |
 | 10.4 | Non-streaming Persian follow-up generation |
 | 10.5 | Plain-text follow-up streaming and cleanup |
-| 10.6–10.7 | Errors and retry coordination |
+| 10.6 | Failure classification and safe cleanup |
+| 10.7 | Retry coordination |
 | 10.8–10.10 | Summary API integration, token estimation and context selection |
 | 10.11–10.12 | Summary versions and stale detection |
 | 10.17–10.18 | Delayed results and end-to-end case isolation |

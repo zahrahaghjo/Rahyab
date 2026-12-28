@@ -2,12 +2,20 @@
 
 import asyncio
 import json
+import logging
+import socket
+import traceback
 from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 
-from app.ai.exceptions import AIInvalidResponseError, AIProviderError, AITimeoutError
+from app.ai.exceptions import (
+    AIInvalidResponseError,
+    AIProviderError,
+    AITimeoutError,
+    ProviderFailure,
+)
 from app.ai.openai_provider import OpenAIProvider
 from app.ai.provider import AIProvider
 from app.ai.schemas import ModelMessage
@@ -208,3 +216,139 @@ async def test_early_close_releases_response():
         assert await anext(chunks) == "first"
         await chunks.aclose()
         assert body.closed
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("status", "category"),
+    [
+        (401, ProviderFailure.ACCESS),
+        (403, ProviderFailure.ACCESS),
+        (429, ProviderFailure.RATE_LIMIT),
+        (502, ProviderFailure.SERVER),
+        (400, ProviderFailure.REQUEST),
+        (307, ProviderFailure.REQUEST),
+    ],
+)
+async def test_http_failure_classification(stream, status, category, caplog):
+    caplog.set_level(logging.INFO)
+    body = Body(b"synthetic-note synthetic-marker synthetic-prompt")
+    response = httpx.Response(status, stream=body)
+    async with endpoint(response, stream=stream) as provider:
+        with pytest.raises(AIProviderError) as caught:
+            if stream:
+                await anext(provider.stream(MESSAGES))
+            else:
+                await provider.complete(MESSAGES)
+    assert caught.value.category is category
+    assert body.closed
+    diagnostic = "".join(traceback.format_exception(caught.value)) + caplog.text
+    for marker in ("synthetic-key", "synthetic-prompt", "synthetic-note", "synthetic-marker"):
+        assert marker not in diagnostic
+
+
+@pytest.mark.parametrize(
+    ("failure", "category"),
+    [
+        (socket.gaierror, ProviderFailure.NETWORK),
+        (httpx.ReadError, ProviderFailure.NETWORK),
+        (httpx.ReadTimeout, ProviderFailure.TIMEOUT),
+    ],
+)
+async def test_network_failure_during_completion(failure, category):
+    body = Body(failure("synthetic-body"))
+    async with endpoint(httpx.Response(200, stream=body), stream=False) as provider:
+        with pytest.raises(AIProviderError) as caught:
+            await provider.complete(MESSAGES)
+    assert caught.value.category is category
+    assert caught.value.__context__ is None
+    assert body.closed
+
+
+@pytest.mark.parametrize(
+    ("bad_event", "error"),
+    [
+        (b"event: error\n\n", AIProviderError),
+        (b"data broken\n\n", AIInvalidResponseError),
+        (event({"choices": [{"delta": []}]}), AIInvalidResponseError),
+    ],
+)
+async def test_bad_event_cannot_be_hidden_by_valid_finish(bad_event, error):
+    body = Body(delta("first"), bad_event, STOP, DONE)
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        chunks = provider.stream(MESSAGES)
+        assert await anext(chunks) == "first"
+        with pytest.raises(error) as caught:
+            await anext(chunks)
+        assert type(caught.value) is error
+        assert body.closed
+
+
+class BrokenCloseBody(Body):
+    async def aclose(self):
+        await super().aclose()
+        raise RuntimeError("synthetic-close-detail")
+
+
+async def test_cleanup_cannot_hide_timeout_after_partial_text():
+    body = BrokenCloseBody(delta("first"), httpx.ReadTimeout("synthetic-detail"))
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        chunks = provider.stream(MESSAGES)
+        assert await anext(chunks) == "first"
+        with pytest.raises(AITimeoutError) as caught:
+            await anext(chunks)
+        assert body.closed
+        assert caught.value.__context__ is None
+
+
+async def test_cleanup_cannot_hide_cancellation_before_first_text():
+    body = BrokenCloseBody(asyncio.Event())
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        async with asyncio.TaskGroup() as group:
+            read = group.create_task(anext(provider.stream(MESSAGES)))
+            await asyncio.wait_for(body.waiting.wait(), 2)
+            read.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await read
+        assert body.closed
+
+
+async def test_standalone_cleanup_failure_is_sanitized():
+    body = BrokenCloseBody(delta("text"), STOP, DONE)
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        chunks = provider.stream(MESSAGES)
+        assert await anext(chunks) == "text"
+        with pytest.raises(AIProviderError) as caught:
+            await anext(chunks)
+    assert caught.value.category is ProviderFailure.CLEANUP
+    assert caught.value.__context__ is None
+    assert "synthetic-close-detail" not in str(caught.value)
+
+
+async def test_direct_provider_rejects_sensitive_url_before_http_logging(caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def unexpected_request(request):
+        pytest.fail("Unsafe URL reached transport")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected_request)) as client:
+        provider = OpenAIProvider(
+            base_url="https://user:synthetic-password@provider.invalid/v1?key=synthetic-query",
+            api_key="synthetic-key",
+            model="test-model",
+            client=client,
+        )
+        with pytest.raises(AIProviderError) as caught:
+            await provider.complete(MESSAGES)
+    assert caught.value.category is ProviderFailure.REQUEST
+    for marker in ("synthetic-password", "synthetic-query", "synthetic-key"):
+        assert marker not in caplog.text + str(caught.value)
+
+
+async def test_httpx_automatic_close_failure_during_full_read_is_sanitized():
+    body = BrokenCloseBody(b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}')
+    async with endpoint(httpx.Response(200, stream=body), stream=False) as provider:
+        with pytest.raises(AIProviderError) as caught:
+            await provider.complete(MESSAGES)
+    assert caught.value.category is ProviderFailure.CLEANUP
+    assert caught.value.__context__ is None

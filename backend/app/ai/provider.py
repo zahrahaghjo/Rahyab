@@ -1,8 +1,10 @@
 """Transport-independent interface for real and offline text generation."""
 
 from collections.abc import AsyncIterator, Sequence
-from typing import Protocol
+from contextlib import asynccontextmanager, suppress
+from typing import Protocol, TypeVar
 
+from app.ai.exceptions import AIProviderError, ProviderFailure
 from app.ai.schemas import ModelMessage
 
 
@@ -25,3 +27,28 @@ class AIProvider(Protocol):
     async def complete(self, messages: Sequence[ModelMessage]) -> str:
         """Return the full text only after a valid finish."""
         ...
+
+
+_T = TypeVar("_T")
+
+
+@asynccontextmanager
+async def closing_resource(resource: _T) -> AsyncIterator[_T]:
+    """Close an owned resource without replacing an active failure or cancellation."""
+    close = getattr(resource, "aclose", None)
+    if close is None:
+        yield resource
+        return
+    try:
+        yield resource
+    except BaseException:
+        with suppress(Exception):
+            await close()
+        raise
+    try:
+        await close()
+        return
+    except Exception:
+        # Discard sensitive cleanup details before raising outside the handler.
+        pass
+    raise AIProviderError(category=ProviderFailure.CLEANUP)
