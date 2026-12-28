@@ -12,6 +12,26 @@ This document is the shared API contract. Keep implemented routes, schemas, mode
 - Errors: `{"error":{"code":"RESOURCE_NOT_FOUND","message":"...","details":null}}`
 - Expected statuses: 200, 201, 204, 400, 401, 403, 404, 409, 422, 500, 503
 
+## Pagination and HTTP errors
+
+Paginated reads accept integer query parameters `page` (default 1, minimum 1)
+and `page_size` (default 10, range 1–100). Apply authorization and filters
+before counting. Order by a stable key with a unique tie-breaker before
+pagination. `total` counts all matching rows. A page beyond the last returns
+200 with empty `items` and the original total.
+
+Invalid pagination parameters return HTTP 422. For example, `?page=0` yields:
+
+```json
+{"error":{"code":"VALIDATION_ERROR","message":"Request validation failed","details":[{"loc":["query","page"],"msg":"Input should be greater than or equal to 1","type":"greater_than_equal"}]}}
+```
+
+Use `error.code` for client logic. Validation details contain one entry per
+issue. Other errors may have null details. Unexpected HTTP 500 responses use
+`INTERNAL_SERVER_ERROR` without diagnostic data. OpenAPI declares the shared
+`ErrorResponse` for 422 and 500. Document additional errors per endpoint.
+Errors after SSE streaming begins follow the SSE contract below.
+
 ## Roles and model vocabulary
 
 Current `User` role constraint: `passenger`, `agent`, `admin`. The starter schema does not have a `driver` role or public registration workflow. Use `agent` consistently unless the team approves a migration and contract change.
