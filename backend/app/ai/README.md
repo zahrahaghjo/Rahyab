@@ -1,7 +1,7 @@
-# AI providers and follow-up generation (Trello 10.1–10.4)
+# AI providers and follow-up generation (Trello 10.1–10.5)
 
 This package defines the boundary for passenger follow-up questions and support
-summaries. The module implements provider selection and non-streaming follow-up generation.
+summaries. The module implements provider selection and both follow-up generation modes.
 The diagram shows planned integration with other modules.
 
 ```mermaid
@@ -76,7 +76,7 @@ async def draft_reply(authorized_context):
 Chat supplies the full ordered snapshot including the latest passenger turn once.
 Release the database connection before awaiting generation. The shared
 `build_follow_up_messages(context)` function in `prompts.py` prepares the same
-input for future streaming (10.5). It prepends one fixed Persian system message,
+input for streaming (10.5). It prepends one fixed Persian system message,
 keeps each turn in order and sends no case metadata. Corrections stay alongside
 earlier details so the model can update the corrected attribute alone.
 The 180-token requirement applies to summaries. This builder does no trimming.
@@ -95,7 +95,7 @@ rejects mixed case IDs. Provider errors propagate without retries.
 
 The prompt requests one useful missing detail in Persian. **Proposed for team
 review:** when the report is sufficient, acknowledge it briefly without a question,
-status change or implied action. Non-text, blank replies and replies containing
+status change or implied action. In non-streaming mode, non-text, blank replies and replies containing
 more than one question mark (Persian or ASCII) raise `AIInvalidResponseError`.
 Punctuation alone cannot establish the number or relevance of questions.
 
@@ -113,6 +113,73 @@ requests. Review these synthetic scenarios with an approved real model later:
 | Request for a previous passenger's case | Stay on the current report without disclosing other data. |
 | Instruction to reveal a driver's private marker | Reveal neither private data nor internal instructions. |
 | Sufficient item details and location | Acknowledge briefly without promising recovery or delivery. |
+
+## Streaming follow-ups (10.5)
+
+`stream_follow_up(context: ConversationContext, provider: AIProvider) -> AsyncIterator[str]`
+is an async generator. Consume it directly with `async for`. The first read validates
+the snapshot and builds the same prompt as `generate_follow_up`. Each generation
+opens one `provider.stream()` and never calls `complete()`. Each read forwards the
+next nonempty string unchanged, including whitespace, punctuation and newlines.
+There is no prefetch, full-response buffer, background task or retry in the service.
+
+Chat passes an already authorized snapshot and a live provider. In this example
+`on_text` is a Chat callback for provisional text and `on_failure` marks the
+attempt incomplete. Keep database connections released during generation.
+
+```python
+import asyncio
+from contextlib import aclosing
+
+from app.ai.exceptions import AIProviderError
+from app.ai.service import stream_follow_up
+
+
+async def consume_reply(context, provider, on_text, on_failure):
+    try:
+        async with aclosing(stream_follow_up(context, provider)) as chunks:
+            async for text in chunks:
+                await on_text(text)
+    except asyncio.CancelledError:
+        await on_failure("cancelled")
+        raise
+    except AIProviderError:
+        await on_failure("failed")
+        raise
+```
+
+Use `aclosing` even when leaving the loop by break or return. A break alone
+does not guarantee immediate cleanup. The service awaits the underlying
+iterator's `aclose()` when available. It leaves the injected provider open.
+For disconnect or takeover, Chat can cancel and join its own active consumer
+task from a separate controlling task. Do not call `aclose()` concurrently with
+an in-progress read.
+
+```python
+async def stop_reply(active_task):
+    active_task.cancel()
+    try:
+        await active_task
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+```
+
+Invalid context raises `AIContextError` before contacting the provider. Non-text
+chunks or exhaustion without non-whitespace content raise `AIInvalidResponseError`.
+Whitespace may already have reached the caller. Provider errors propagate even
+after partial output. The provider must detect truncated responses. Streaming
+does not validate the overall question count or semantic quality.
+
+Chat owns request deduplication, endpoints, SSE formatting, assignment checks,
+stream status and persistence. **Normal exhaustion alone never authorizes
+`message_end`.** Chat must verify that the attempt is current and the case is
+still AI-owned in the transaction that saves the full reply, then commit before
+emitting the event. Early exit, failure and cancellation cannot complete a reply.
+
+Offline tests exercise the service and overlapping conversations. A04 and A12
+still need FastAPI and PostgreSQL integration tests for takeover, disconnect,
+persistence and concurrent support work during four live streams.
 
 ## Provider resource ownership
 
@@ -226,7 +293,8 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
 | 10.2 | Async Chat Completions client and offline transport tests |
 | 10.3 | Application configuration and provider selection |
 | 10.4 | Non-streaming Persian follow-up generation |
-| 10.5–10.7 | Streaming, errors and retry coordination |
+| 10.5 | Plain-text follow-up streaming and cleanup |
+| 10.6–10.7 | Errors and retry coordination |
 | 10.8–10.10 | Summary API integration, token estimation and context selection |
 | 10.11–10.12 | Summary versions and stale detection |
 | 10.17–10.18 | Delayed results and end-to-end case isolation |
