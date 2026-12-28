@@ -6,8 +6,10 @@ from contextlib import asynccontextmanager, nullcontext
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
 from app.ai.exceptions import (
+    AIContextError,
     AIInvalidResponseError,
     AIProviderError,
     AITimeoutError,
@@ -103,11 +105,18 @@ class OpenAIProvider:
     async def _request(
         self, messages: Sequence[ModelMessage], *, stream: bool
     ) -> AsyncIterator[httpx.Response]:
-        body = {
-            "model": self._model,
-            "messages": [message.model_dump() for message in messages],
-            "stream": stream,
-        }
+        turns = []
+        for message in messages:
+            if not isinstance(message, ModelMessage):
+                raise AIContextError()
+            try:
+                turn = ModelMessage.model_validate(message)
+            except ValidationError:
+                turn = None
+            if turn is None:
+                raise AIContextError()
+            turns.append({"role": turn.role, "content": turn.content})
+        body = {"model": self._model, "messages": turns, "stream": stream}
         headers = {"Authorization": f"Bearer {self._api_key}"}
         # Guard direct construction too. HTTPX can log the request URL.
         url = httpx.URL(self._url)

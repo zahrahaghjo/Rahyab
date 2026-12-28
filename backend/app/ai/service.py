@@ -1,6 +1,7 @@
 """Follow-up generation for authorized passenger reports."""
 
 from collections.abc import AsyncIterator
+from uuid import UUID
 
 from app.ai.exceptions import AIInvalidResponseError, AIProviderError
 from app.ai.prompts import build_follow_up_messages
@@ -14,10 +15,14 @@ def _question_marks(text: str) -> int:
 
 
 async def generate_follow_up(
-    context: ConversationContext, provider: AIProvider, *, retry: RetryPolicy = RetryPolicy()
+    context: ConversationContext,
+    provider: AIProvider,
+    *,
+    expected_case_id: UUID,
+    retry: RetryPolicy = RetryPolicy(),
 ) -> str:
     """Return one question or a short acknowledgment without changing case state."""
-    messages = build_follow_up_messages(context)
+    messages = build_follow_up_messages(context, expected_case_id=expected_case_id)
     for attempt in retry.attempts():
         try:
             text = await provider.complete(messages)
@@ -33,10 +38,14 @@ async def generate_follow_up(
 
 
 async def stream_follow_up(
-    context: ConversationContext, provider: AIProvider, *, retry: RetryPolicy = RetryPolicy()
+    context: ConversationContext,
+    provider: AIProvider,
+    *,
+    expected_case_id: UUID,
+    retry: RetryPolicy = RetryPolicy(),
 ) -> AsyncIterator[str]:
     """Yield plain text on demand. Close the generator if consumption stops early."""
-    messages = build_follow_up_messages(context)
+    messages = build_follow_up_messages(context, expected_case_id=expected_case_id)
     delivered = False
     for attempt in retry.attempts():
         try:

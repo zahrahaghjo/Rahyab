@@ -1,4 +1,4 @@
-# AI providers and follow-up generation (Trello 10.1–10.7)
+# AI providers and follow-up generation (Trello 10.1–10.7 and 10.18)
 
 This package defines the boundary for passenger follow-up questions and support
 summaries. The module implements provider selection and both follow-up generation modes.
@@ -58,7 +58,7 @@ scope with fresh settings after switching modes.
 
 ## Follow-up generation and Chat integration (10.4)
 
-`await generate_follow_up(context, provider)` takes an authorized
+`await generate_follow_up(context, provider, expected_case_id=authorized_case_id)` takes an authorized
 `ConversationContext` and an injected `AIProvider`. It calls `complete()` once per attempt
 and returns the original nonblank text. It never saves messages or takes action
 on a case. In production, keep a provider scope open for the application lifetime
@@ -69,14 +69,16 @@ from app.ai.factory import open_provider
 from app.ai.service import generate_follow_up
 
 
-async def draft_reply(authorized_context):
+async def draft_reply(authorized_case_id, authorized_context):
     async with open_provider() as provider:
-        return await generate_follow_up(authorized_context, provider)
+        return await generate_follow_up(
+            authorized_context, provider, expected_case_id=authorized_case_id
+        )
 ```
 
 Chat supplies the full ordered snapshot including the latest passenger turn once.
 Release the database connection before awaiting generation. The shared
-`build_follow_up_messages(context)` function in `prompts.py` prepares the same
+`build_follow_up_messages(context, expected_case_id=authorized_case_id)` function in `prompts.py` prepares the same
 input for streaming (10.5). It prepends one fixed Persian system message,
 keeps each turn in order and sends no case metadata. Corrections stay alongside
 earlier details so the model can update the corrected attribute alone.
@@ -117,7 +119,7 @@ requests. Review these synthetic scenarios with an approved real model later:
 
 ## Streaming follow-ups (10.5)
 
-`stream_follow_up(context: ConversationContext, provider: AIProvider) -> AsyncIterator[str]`
+`stream_follow_up(context: ConversationContext, provider: AIProvider, *, expected_case_id: UUID) -> AsyncIterator[str]`
 is an async generator. Consume it directly with `async for`. The first read validates
 the snapshot and builds the same prompt as `generate_follow_up`. Each attempt
 opens one `provider.stream()` and never calls `complete()`. Each read forwards the
@@ -136,9 +138,10 @@ from app.ai.exceptions import AIProviderError
 from app.ai.service import stream_follow_up
 
 
-async def consume_reply(context, provider, on_text, on_failure):
+async def consume_reply(authorized_case_id, context, provider, on_text, on_failure):
     try:
-        async with aclosing(stream_follow_up(context, provider)) as chunks:
+        stream = stream_follow_up(context, provider, expected_case_id=authorized_case_id)
+        async with aclosing(stream) as chunks:
             async for text in chunks:
                 await on_text(text)
     except asyncio.CancelledError:
@@ -258,10 +261,12 @@ from app.ai.retry import RetryPolicy
 from app.ai.service import generate_follow_up
 
 
-async def measured_reply(context, provider):
+async def measured_reply(authorized_case_id, context, provider):
     attempts = []
     policy = RetryPolicy(on_attempt=attempts.append)
-    text = await generate_follow_up(context, provider, retry=policy)
+    text = await generate_follow_up(
+        context, provider, expected_case_id=authorized_case_id, retry=policy
+    )
     return text, len(attempts)
 ```
 
@@ -303,26 +308,56 @@ immediate. Streaming emits one fragment per second for four seconds. Only test
 code should construct `MockProvider(chunk_delay=0, fail_after_two=True)` to
 simulate failure after two fragments. No environment or API flag enables failure.
 
-## Input boundary
+## Case isolation and Chat checklist (10.18)
 
-- The authorized data loader checks caller access and selects only public turns
-  from the requested case in conversation order. Include passenger and agent
-  turns by role and visibility. Require `stream_status == "completed"` for
-  assistant turns only. The current [Message model](../models/message.py)
-  constrains non-assistant rows to `completed`, but human turns do not depend
-  on a generation lifecycle.
-- Project rows into `PublicMessage`. Never include internal notes, driver reports,
-  private markers, credentials, other cases or unnecessary personal data.
-  Remove credentials and unnecessary personal data from free text upstream.
-  The builder passes public text through and cannot detect mislabeled private text.
-  `ConversationContext` checks matching case UUIDs. It cannot verify visibility
-  or authorization once the loader has removed those fields.
-- Send only `ModelMessage.role` and `content`. Map passenger to `user` and
-  assistant to `assistant`. Treat labeled public agent turns as `user` data.
-  Exclude stored system messages. Only trusted
-  application instructions may use the provider's `system` role.
-- Keep prompts, payloads, exception chains and raw validation errors out of logs.
-  Pydantic hides inputs in formatted errors, but structured errors can retain them.
+1. Authenticate the caller and authorize access to the specific case in Chat/Cases.
+   Take the UUID from that authorized record. Never derive the expected ID from
+   a client payload or the supplied history. Matching IDs do not establish access.
+2. Query [messages](../models/message.py) by that case UUID, even when the
+   passenger owns other cases. Select public passenger and agent messages and
+   completed public assistant messages only. Order by `created_at ASC, id ASC`
+   for deterministic ties. Include the latest passenger message exactly once.
+3. Materialize mappings with exactly `case_id` (UUID), `role`, `visibility`,
+   `stream_status` and `content` (text). Keep timestamps and all other IDs
+   out of the mappings. Exclude ORM objects, internal notes, driver reports,
+   private markers, reservation or cancellation reasons, credentials and events.
+   Remove secrets and unnecessary personal data from public text upstream.
+4. Release the database connection and use the same authorized UUID at both
+   boundaries. Call the service with an injected provider. Never forward rows
+   or user-supplied model instructions directly to the provider.
+5. Test actual access control and query isolation with multiple passengers and
+   cases when Chat is wired. Stop generation on claim and check case state
+   before persisting a reply. Offline AI tests cannot verify these operations.
+
+```python
+from app.ai.context import build_case_context
+from app.ai.service import generate_follow_up
+
+
+async def follow_up(authorized_case_id, ordered_rows, provider):
+    context = build_case_context(ordered_rows, expected_case_id=authorized_case_id)
+    return await generate_follow_up(context, provider, expected_case_id=authorized_case_id)
+```
+
+The converter checks every case ID before filtering, including internal rows.
+It skips internal messages, stored system events and assistant turns without
+`completed` status. Human turns do not depend on generation status, even though
+the current database constrains non-assistant turns to `completed`. A null
+status is permitted in a projection. Missing fields, unknown enum values,
+unexpected fields and mixed cases reject the entire snapshot. Input order is
+preserved. Future summary builders can reuse this converter and
+`validate_case_context`.
+
+Both follow-up paths revalidate the immutable snapshot against the required
+keyword-only `expected_case_id` before the first attempt. A mismatch, invalid
+turn or missing passenger raises `AIContextError` without retry. Each retry
+uses the same tuple of role/content pairs (see the role table above). Only
+the fixed application prompt has the system role. No case metadata is sent.
+
+A prebuilt `ConversationContext` cannot prove visibility, stream status,
+chronology or ownership once those fields are gone. Use the converter while
+the fields are available. It cannot detect private text mislabeled as public.
+Keep raw rows, validation details, prompts and exception locals out of logs.
 
 ## Provider and stream lifecycle
 
@@ -394,4 +429,5 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
 | 10.7 | Bounded pre-transmission retry policy |
 | 10.8–10.10 | Summary API integration, token estimation and context selection |
 | 10.11–10.12 | Summary versions and stale detection |
-| 10.17–10.18 | Delayed results and end-to-end case isolation |
+| 10.17 | Delayed results |
+| 10.18 | AI case isolation and upstream integration requirements |

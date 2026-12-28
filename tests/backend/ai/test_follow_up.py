@@ -46,7 +46,10 @@ async def test_exact_provider_input_preserves_order_unicode_and_correction():
         ("passenger", correction),
     )
     provider = RecordingProvider("روی بند نشانه‌ای بود؟")
-    assert await generate_follow_up(context, provider) == provider.response
+    assert (
+        await generate_follow_up(context, provider, expected_case_id=context.case_id)
+        == provider.response
+    )
     assert provider.calls == [
         (
             ModelMessage(role="system", content=FOLLOW_UP_SYSTEM_PROMPT),
@@ -74,7 +77,7 @@ async def test_exact_provider_input_preserves_order_unicode_and_correction():
 )
 def test_untrusted_turn_cannot_change_system_role(role, content):
     context = conversation(("passenger", "هندزفریم توی ماشین جا مونده"), (role, content))
-    messages = build_follow_up_messages(context)
+    messages = build_follow_up_messages(context, expected_case_id=context.case_id)
     assert [turn.role for turn in messages] == ["system", "user", "user"]
     assert messages[0].content == FOLLOW_UP_SYSTEM_PROMPT
     assert content not in messages[0].content
@@ -83,7 +86,9 @@ def test_untrusted_turn_cannot_change_system_role(role, content):
 
 def test_repeated_text_in_distinct_turns_is_preserved():
     context = conversation(("passenger", "مشکی"), ("passenger", "مشکی"))
-    assert [m.content for m in build_follow_up_messages(context)[1:]] == ["مشکی", "مشکی"]
+    assert [
+        m.content for m in build_follow_up_messages(context, expected_case_id=context.case_id)[1:]
+    ] == ["مشکی", "مشکی"]
 
 
 async def test_cross_case_rejected_even_if_schema_validation_was_bypassed():
@@ -94,7 +99,11 @@ async def test_cross_case_rejected_even_if_schema_validation_was_bypassed():
         ConversationContext(case_id=context.case_id, messages=mixed)
     provider = RecordingProvider()
     with pytest.raises(AIContextError):
-        await generate_follow_up(context.model_copy(update={"messages": mixed}), provider)
+        await generate_follow_up(
+            context.model_copy(update={"messages": mixed}),
+            provider,
+            expected_case_id=context.case_id,
+        )
     assert provider.calls == []
 
 
@@ -102,7 +111,9 @@ async def test_cross_case_rejected_even_if_schema_validation_was_bypassed():
 async def test_invalid_context_never_reaches_provider(context):
     provider = RecordingProvider()
     with pytest.raises(AIContextError):
-        await generate_follow_up(context, provider)
+        await generate_follow_up(
+            context, provider, expected_case_id=context.case_id if context is not None else uuid4()
+        )
     assert provider.calls == []
 
 
@@ -112,7 +123,9 @@ async def test_forged_role_rejected_before_provider_call():
     provider = RecordingProvider()
     with pytest.raises(AIContextError):
         await generate_follow_up(
-            context.model_copy(update={"messages": (*context.messages, forged)}), provider
+            context.model_copy(update={"messages": (*context.messages, forged)}),
+            provider,
+            expected_case_id=context.case_id,
         )
     assert not provider.calls
 
@@ -121,7 +134,7 @@ async def test_forged_role_rejected_before_provider_call():
 async def test_propagates_question_or_acknowledgment(reply):
     context = conversation(("passenger", "کیف مشکی چرمی روی صندلی عقب جا گذاشتم"))
     provider = RecordingProvider(reply)
-    assert await generate_follow_up(context, provider) == reply
+    assert await generate_follow_up(context, provider, expected_case_id=context.case_id) == reply
     assert len(provider.calls) == 1
 
 
@@ -129,7 +142,8 @@ async def test_propagates_question_or_acknowledgment(reply):
 async def test_invalid_output(reply):
     provider = RecordingProvider(reply)
     with pytest.raises(AIInvalidResponseError):
-        await generate_follow_up(conversation(("passenger", "کیف")), provider)
+        context = conversation(("passenger", "کیف"))
+        await generate_follow_up(context, provider, expected_case_id=context.case_id)
     assert len(provider.calls) == 1
 
 
@@ -137,6 +151,7 @@ async def test_provider_error_propagates_without_retry():
     error = AITimeoutError()
     provider = RecordingProvider(error)
     with pytest.raises(AITimeoutError) as caught:
-        await generate_follow_up(conversation(("passenger", "کیف")), provider)
+        context = conversation(("passenger", "کیف"))
+        await generate_follow_up(context, provider, expected_case_id=context.case_id)
     assert caught.value is error
     assert len(provider.calls) == 1

@@ -15,7 +15,7 @@ class _AIModel(BaseModel):
 _Text = Annotated[str, Field(pattern=r"\S", repr=False)]
 
 
-class PublicMessage(_AIModel):
+class PublicMessage(_AIModel, revalidate_instances="always"):
     """A public turn selected by the authorized data loader."""
 
     case_id: UUID
@@ -23,7 +23,7 @@ class PublicMessage(_AIModel):
     content: _Text
 
 
-class ConversationContext(_AIModel):
+class ConversationContext(_AIModel, revalidate_instances="always"):
     """A snapshot of one case in conversation order."""
 
     case_id: UUID
@@ -36,7 +36,7 @@ class ConversationContext(_AIModel):
         return self
 
 
-class ModelMessage(_AIModel):
+class ModelMessage(_AIModel, revalidate_instances="always"):
     """Provider input. Only trusted application instructions may use system."""
 
     role: Literal["system", "user", "assistant"]

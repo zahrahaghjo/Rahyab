@@ -32,8 +32,17 @@ def conversation(text="کیف"):
 
 async def run(context, provider, retry, streaming):
     if streaming:
-        return "".join([s async for s in stream_follow_up(context, provider, retry=retry)])
-    return await generate_follow_up(context, provider, retry=retry)
+        return "".join(
+            [
+                s
+                async for s in stream_follow_up(
+                    context, provider, expected_case_id=context.case_id, retry=retry
+                )
+            ]
+        )
+    return await generate_follow_up(
+        context, provider, expected_case_id=context.case_id, retry=retry
+    )
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -108,8 +117,12 @@ async def test_connect_timeout_in_response_hook_does_not_prove_non_delivery():
             base_url="https://test.invalid", api_key="fake", model="test", client=client
         )
         with pytest.raises(AITimeoutError) as caught:
+            context = conversation()
             await generate_follow_up(
-                conversation(), provider, retry=RetryPolicy(on_attempt=counts.append)
+                context,
+                provider,
+                expected_case_id=context.case_id,
+                retry=RetryPolicy(on_attempt=counts.append),
             )
     assert not caught.value.safe_to_retry
     assert counts == [1]
@@ -126,9 +139,12 @@ async def test_exhaustion_preserves_final_error_and_prompt(limit, delays):
     sleep = AsyncMock()
     retry = RetryPolicy(max_attempts=limit, initial_delay=0.75, sleep=sleep)
     with pytest.raises(AIProviderError) as caught:
-        await generate_follow_up(context, provider, retry=retry)
+        await generate_follow_up(context, provider, expected_case_id=context.case_id, retry=retry)
     assert caught.value is final
-    assert provider.complete.await_args_list == [call(build_follow_up_messages(context))] * limit
+    assert (
+        provider.complete.await_args_list
+        == [call(build_follow_up_messages(context, expected_case_id=context.case_id))] * limit
+    )
     assert sleep.await_args_list == [call(delay) for delay in delays]
 
 
@@ -150,7 +166,10 @@ async def test_unverified_or_ineligible_error_stops_immediately(error):
     provider.complete = AsyncMock(side_effect=error)
     sleep = AsyncMock()
     with pytest.raises(type(error)) as caught:
-        await generate_follow_up(conversation(), provider, retry=RetryPolicy(sleep=sleep))
+        context = conversation()
+        await generate_follow_up(
+            context, provider, expected_case_id=context.case_id, retry=RetryPolicy(sleep=sleep)
+        )
     assert caught.value is error
     provider.complete.assert_awaited_once()
     sleep.assert_not_awaited()
@@ -161,7 +180,10 @@ async def test_invalid_context_has_zero_attempts():
     invalid = ConversationContext(case_id=uuid4(), messages=())
     with pytest.raises(AIContextError):
         await generate_follow_up(
-            invalid, MockProvider(), retry=RetryPolicy(on_attempt=counts.append)
+            invalid,
+            MockProvider(),
+            expected_case_id=invalid.case_id,
+            retry=RetryPolicy(on_attempt=counts.append),
         )
     assert not counts
 
@@ -211,7 +233,8 @@ async def test_any_delivered_fragment_blocks_replay_even_with_safe_flag(prefix):
     provider = ScriptedStream(prefix)
     output = []
     with pytest.raises(AITimeoutError):
-        async for part in stream_follow_up(conversation(), provider):
+        context = conversation()
+        async for part in stream_follow_up(context, provider, expected_case_id=context.case_id):
             output.append(part)
     assert output == list(prefix)
     assert provider.events == ["open", "close"]
@@ -264,7 +287,10 @@ async def test_concurrent_generations_keep_independent_budgets():
     cases = [conversation(str(i)) for i in range(4)]
     async with asyncio.timeout(2):
         responses = await asyncio.gather(
-            *(generate_follow_up(c, provider, retry=retry) for c in cases)
+            *(
+                generate_follow_up(c, provider, expected_case_id=c.case_id, retry=retry)
+                for c in cases
+            )
         )
     assert responses == ["0", "1", "2", "3"]
 
@@ -272,7 +298,13 @@ async def test_concurrent_generations_keep_independent_budgets():
 async def test_mock_failure_still_stops_after_two_chunks():
     counts = []
     provider = MockProvider(chunk_delay=0, fail_after_two=True)
-    chunks = stream_follow_up(conversation(), provider, retry=RetryPolicy(on_attempt=counts.append))
+    context = conversation()
+    chunks = stream_follow_up(
+        context,
+        provider,
+        expected_case_id=context.case_id,
+        retry=RetryPolicy(on_attempt=counts.append),
+    )
     assert await anext(chunks) == "This is "
     assert await anext(chunks) == "an offline "
     with pytest.raises(AIProviderError):
@@ -316,7 +348,8 @@ async def test_cancel_active_second_stream_closes_it_and_stops_retrying():
                 closed.set()
 
     retry = RetryPolicy(max_attempts=3, initial_delay=0, on_attempt=counts.append)
-    chunks = stream_follow_up(conversation(), Provider(), retry=retry)
+    context = conversation()
+    chunks = stream_follow_up(context, Provider(), expected_case_id=context.case_id, retry=retry)
     assert await anext(chunks) == "partial"
     async with asyncio.TaskGroup() as group:
         task = group.create_task(anext(chunks))
@@ -340,7 +373,10 @@ async def test_stream_exhausts_default_budget_and_propagates_last_failure():
 
     retry = RetryPolicy(sleep=AsyncMock(), on_attempt=counts.append)
     with pytest.raises(AITimeoutError) as caught:
-        await anext(stream_follow_up(conversation(), Provider(), retry=retry))
+        context = conversation()
+        await anext(
+            stream_follow_up(context, Provider(), expected_case_id=context.case_id, retry=retry)
+        )
     assert caught.value is last
     assert counts == [1, 2]
 
