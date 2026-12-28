@@ -1,13 +1,13 @@
 # API contract baseline
 
-This document is the team target contract, not a claim that these endpoints are implemented. The current backend router exposes health checks only. Before building business endpoints, agree any proposed changes and keep schemas, models, and this document aligned.
+This document is the shared API contract. Keep implemented routes, schemas, models, and this document aligned; routes listed here are not necessarily all implemented.
 
 ## Conventions
 
 - Base path: `/api/v1`
 - JSON request/response fields: `snake_case`
 - IDs: UUID strings; timestamps: ISO-8601 UTC
-- Authentication: `Authorization: Bearer <JWT>` for protected endpoints
+- Authentication: HttpOnly `rahyab_access_token` cookie for protected browser endpoints
 - Lists: `{"items":[],"total":0,"page":1,"page_size":10}`
 - Errors: `{"error":{"code":"RESOURCE_NOT_FOUND","message":"...","details":null}}`
 - Expected statuses: 200, 201, 204, 400, 401, 403, 404, 409, 422, 500, 503
@@ -40,6 +40,15 @@ These values differ from earlier contract drafts. Do not support both sets impli
 
 Routes are proposed until implemented. API owners must specify exact Pydantic schemas, filters, status codes, and role permissions in the PR that adds each group.
 
+### Auth and trips
+
+- `POST /auth/login` accepts `username` and `password`; it sets an HttpOnly, SameSite=Lax `rahyab_access_token` cookie and returns `expires_in` and a safe `user` object with `id`, `username`, and `role`. The cookie is Secure in production.
+- `GET /auth/me` returns the authenticated user's `id`, `username`, and `role`.
+- `POST /auth/logout` clears the authentication cookie and returns 204.
+- Browser requests that set or clear authentication state, and protected state-changing requests, must send an `Origin` matching the configured CORS origin allowlist. The frontend sends cookies with `credentials: include`.
+- Trip endpoints are passenger-only. `GET /trips` returns the standard paginated envelope, ordered by `started_at` descending, with `id`, `vehicle_id`, `vehicle_model`, `vehicle_plate_number`, `started_at`, and `ended_at` per item. `page` defaults to 1 and `page_size` defaults to 10 (maximum 100).
+- `GET /trips/{trip_id}` returns the same trip fields. A trip that does not belong to the authenticated passenger returns 404.
+
 ## Important request fields
 
 - Case creation: `trip_id`, `item_type`, `description`, `client_message_id`
@@ -51,13 +60,11 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 - Handover: `idempotency_key`
 - Case claim/reassignment/close: operation-specific idempotency key; reassignment/closure reason where applicable
 
-Logout must invalidate the current session/token according to the agreed JWT strategy. If access tokens are stateless, document the revocation/expiry behavior instead of exposing a logout endpoint that only appears to revoke a token.
-
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 
 ## SSE contract
 
-`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and bearer authorization.
+`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
 
 Events:
 
