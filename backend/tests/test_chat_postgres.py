@@ -1,6 +1,7 @@
 """Use a private PostgreSQL schema. No model key or network provider required."""
 
 import asyncio
+import json
 import os
 from uuid import uuid4
 
@@ -172,3 +173,76 @@ async def test_assignment_during_stream(
         assert reply["stream_status"] == "cancelled" and not reply["can_retry"]
         assert "STREAM_CANCELLED" in response.text
         assert "AI_PROVIDER_ERROR" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_claim_while_provider_waits_for_first_chunk(
+    client, accounts_and_trips, session_factory, monkeypatch
+):
+    owner = accounts_and_trips["passenger_a_id"]
+    async with session_factory.begin() as session:
+        case = Case(
+            passenger_id=owner,
+            trip_id=accounts_and_trips["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Lost bag",
+        )
+        session.add(case)
+
+    login = await client.post(
+        "/api/v1/auth/login", json={"username": "passenger-a", "password": "passenger-a-password"}
+    )
+    assert login.status_code == 200
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def blocked_provider(case_id, history):
+        started.set()
+        try:
+            await asyncio.Event().wait()  # Only cancellation can unblock the first read.
+            yield "unexpected text"
+        finally:
+            stopped.set()
+
+    async def claim():
+        await started.wait()
+        async with session_factory.begin() as session:
+            assigned = await session.get(Case, case.id, with_for_update=True)
+            assert assigned.assignment_version == case.assignment_version
+            assert not stopped.is_set()
+            assigned.assigned_agent_id = accounts_and_trips["agent_id"]
+            assigned.assignment_version += 1
+            assigned.status = "in_progress"
+
+    monkeypatch.setattr(provider, "generate", blocked_provider)
+    body = {"content": "lost bag", "client_message_id": str(uuid4())}
+    request = asyncio.create_task(client.post(f"/api/v1/cases/{case.id}/chat/stream", json=body))
+    try:
+        await asyncio.wait_for(claim(), timeout=5)
+        response = await asyncio.wait_for(request, timeout=5)
+    finally:
+        if not request.done():
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+
+    assert stopped.is_set()
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "AI_PROVIDER_ERROR" not in response.text
+    events = [line for line in response.text.splitlines() if line.startswith("event:")]
+    assert events == ["event: message_start", "event: error"]
+    start, error = [
+        json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")
+    ]
+    assert error["code"] == "STREAM_CANCELLED"
+
+    async with session_factory() as session:
+        rows = (await session.scalars(select(Message).where(Message.case_id == case.id))).all()
+        assert len(rows) == 2
+        (question,) = [row for row in rows if row.role == "passenger"]
+        (reply,) = [row for row in rows if row.role == "assistant"]
+        assert question.sender_id == owner and question.stream_status == "completed"
+        assert question.client_message_id == body["client_message_id"]
+        assert question.content == body["content"]
+        assert str(reply.id) == start["message_id"]
+        assert reply.stream_status == "cancelled" and reply.content == ""
