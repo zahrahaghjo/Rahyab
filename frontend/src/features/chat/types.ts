@@ -1,13 +1,12 @@
-export type MessageSender =
-  'passenger' | 'driver' | 'support_agent' | 'assistant';
+export type MessageRole = 'passenger' | 'agent' | 'assistant' | 'system';
 
-export type MessageType = 'text' | 'system' | 'internal_note';
+export type MessageVisibility = 'public' | 'internal';
 
 export interface CaseMessage {
   id: string;
   case_id: string;
-  sender: MessageSender;
-  message_type: MessageType;
+  role: MessageRole;
+  visibility: MessageVisibility;
   sender_name: string;
   content: string;
   created_at: string;

@@ -1,5 +1,5 @@
-import { itemCategoryMeta } from './presentation';
-import type { CaseSummary, ItemCategory } from './types';
+import { itemTypeMeta } from './presentation';
+import type { CaseSummary, ItemType } from './types';
 
 export const mockCases: CaseSummary[] = [
   {
@@ -7,7 +7,7 @@ export const mockCases: CaseSummary[] = [
     tracking_code: 'RY-482913',
     trip_id: 'trip-1',
     title: 'کوله پشتی',
-    item_category: 'bag',
+    item_type: 'bag',
     description:
       'یک کوله پشتی مشکی با زیپ نقره‌ای در صندلی شماره ۱۲ جا گذاشته شده است. داخل آن لپ‌تاپ و دفترچه وجود دارد.',
     status: 'in_progress',
@@ -20,10 +20,10 @@ export const mockCases: CaseSummary[] = [
     tracking_code: 'RY-731054',
     trip_id: 'trip-2',
     title: 'مدارک',
-    item_category: 'documents',
+    item_type: 'documents',
     description:
       'پوشه آبی رنگ حاوی مدارک و کارت ملی روی صندلی عقب باقی مانده است.',
-    status: 'waiting_for_support',
+    status: 'waiting_agent',
     assigned_operator: null,
     created_at: '2026-12-26T19:00:00Z',
     updated_at: '2026-12-26T19:00:00Z',
@@ -33,10 +33,10 @@ export const mockCases: CaseSummary[] = [
     tracking_code: 'RY-195620',
     trip_id: 'trip-3',
     title: 'لوازم الکترونیکی',
-    item_category: 'electronics',
+    item_type: 'electronics',
     description:
       'هدفون سفید رنگ به همراه کیس شارژ در ردیف آخر خودرو جا افتاده است.',
-    status: 'open',
+    status: 'ai_handling',
     assigned_operator: null,
     created_at: '2026-12-24T11:30:00Z',
     updated_at: '2026-12-24T11:30:00Z',
@@ -46,7 +46,7 @@ export const mockCases: CaseSummary[] = [
     tracking_code: 'RY-604817',
     trip_id: 'trip-1',
     title: 'سایر',
-    item_category: 'other',
+    item_type: 'other',
     description: 'چتر مشکی رنگ در قسمت بار خودرو جا گذاشته شده است.',
     status: 'closed',
     assigned_operator: { id: 'agent-2', username: 'رضا نوری' },
@@ -71,7 +71,7 @@ export function getMockCase(
 
 export function createMockCase(input: {
   trip_id: string;
-  item_category: ItemCategory;
+  item_type: ItemType;
   description: string;
 }): CaseSummary {
   const now = new Date().toISOString();
@@ -79,10 +79,10 @@ export function createMockCase(input: {
     id: `case-${Date.now()}`,
     tracking_code: generateTrackingCode(),
     trip_id: input.trip_id,
-    title: itemCategoryMeta[input.item_category].label,
-    item_category: input.item_category,
+    title: itemTypeMeta[input.item_type].label,
+    item_type: input.item_type,
     description: input.description,
-    status: 'open',
+    status: 'ai_handling',
     assigned_operator: null,
     created_at: now,
     updated_at: now,

@@ -39,9 +39,9 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         className="flex flex-1 flex-col gap-4 bg-gradient-to-b from-page/50 to-transparent p-4 md:p-5"
       >
         {messages.map((message) => {
-          const isPassenger = message.sender === 'passenger';
-          const isAssistant = message.sender === 'assistant';
-          const isAgent = message.sender === 'support_agent';
+          const isPassenger = message.role === 'passenger';
+          const isAssistant = message.role === 'assistant';
+          const isAgent = message.role === 'agent';
           return (
             <li
               key={message.id}
