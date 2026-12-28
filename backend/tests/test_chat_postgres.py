@@ -113,3 +113,62 @@ async def test_stream_and_retry(client, accounts_and_trips, session_factory, mon
     new = await client.post(root + "/chat/stream", json={**body, "client_message_id": str(uuid4())})
     assert "event: message_end" in new.text
     assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["before_first", "waiting", "after_first", "empty"])
+async def test_assignment_during_stream(
+    client, accounts_and_trips, session_factory, monkeypatch, scenario
+):
+    async with session_factory.begin() as session:
+        case = Case(
+            passenger_id=accounts_and_trips["passenger_a_id"],
+            trip_id=accounts_and_trips["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Lost bag",
+        )
+        session.add(case)
+
+    login = await client.post(
+        "/api/v1/auth/login", json={"username": "passenger-a", "password": "passenger-a-password"}
+    )
+    assert login.status_code == 200
+
+    async def offline(case_id, history):
+        if scenario == "empty":
+            return
+        if scenario == "after_first":
+            yield "first"
+        # Commit the claim independently, before the next provider result.
+        async with session_factory.begin() as session:
+            assigned = await session.get(Case, case_id, with_for_update=True)
+            assigned.assigned_agent_id = accounts_and_trips["agent_id"]
+            assigned.assignment_version += 1
+            assigned.status = "in_progress"
+        if scenario == "waiting":
+            await asyncio.Event().wait()  # The assignment monitor must cancel this read.
+        yield "late"
+
+    monkeypatch.setattr(provider, "generate", offline)
+    root = f"/api/v1/cases/{case.id}"
+    response = await asyncio.wait_for(
+        client.post(
+            root + "/chat/stream", json={"content": "lost bag", "client_message_id": str(uuid4())}
+        ),
+        timeout=5,
+    )
+    assert response.status_code == 200
+    assert "event: message_start" in response.text
+    assert response.text.count("event: text_delta") == int(scenario == "after_first")
+    assert "late" not in response.text and "event: message_end" not in response.text
+    assert response.text.count("event: error") == 1
+    reply, question = (await client.get(root + "/messages")).json()["items"]
+    assert question["content"] == "lost bag" and question["stream_status"] == "completed"
+    assert reply["content"] == ""
+    if scenario == "empty":
+        assert reply["stream_status"] == "failed"
+        assert "AI_PROVIDER_ERROR" in response.text
+    else:
+        assert reply["stream_status"] == "cancelled" and not reply["can_retry"]
+        assert "STREAM_CANCELLED" in response.text
+        assert "AI_PROVIDER_ERROR" not in response.text

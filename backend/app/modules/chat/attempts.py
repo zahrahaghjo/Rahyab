@@ -160,7 +160,8 @@ async def current(run: Run) -> bool:
         return bool(case and ai_owned(case) and case.assignment_version == run.version)
 
 
-async def finish(run: Run, status: str, content: str = "") -> bool:
+async def finish(run: Run, status: str, content: str = "") -> str:
+    """Return the persisted status after checking assignment under the case lock."""
     async with SessionLocal.begin() as session:
         case = await owned_case(session, run.reply.case_id, run.passenger_id)
         reply = await session.scalar(
@@ -168,12 +169,13 @@ async def finish(run: Run, status: str, content: str = "") -> bool:
             .where(Message.id == run.reply.id, Message.case_id == case.id)
             .with_for_update()
         )
-        if reply is None or reply.stream_status != "streaming":
-            return False
+        if reply is None:
+            return "cancelled"
+        if reply.stream_status != "streaming":
+            return reply.stream_status
         if not ai_owned(case) or case.assignment_version != run.version:
             status = "cancelled"
         reply.stream_status = status
         if status == "completed":
             reply.content = content
-            return True
-        return False
+        return status

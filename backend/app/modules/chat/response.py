@@ -76,31 +76,34 @@ class ChatResponse(StreamingResponse):
         first = None
         parts = []
         try:
-            async with aclosing(chunks(run)) as stream:
-                while True:
-                    with anyio.fail_after(max(0, MAX_SECONDS - (monotonic() - started))):
-                        chunk = await anext(stream, None)
-                    if chunk is None:
-                        break
-                    if not chunk:
-                        continue
-                    if first is None:
-                        first = round((monotonic() - started) * 1000)
-                    parts.append(chunk)
-                    yield text_delta(chunk)
-            answer = "".join(parts)
-            if not answer.strip():
-                raise ValueError("Empty response")
-            completed = await finish(run, "completed", answer)
+            try:
+                async with aclosing(chunks(run)) as stream:
+                    while True:
+                        with anyio.fail_after(max(0, MAX_SECONDS - (monotonic() - started))):
+                            chunk = await anext(stream, None)
+                        if chunk is None:
+                            break
+                        if not chunk:
+                            continue
+                        if first is None:
+                            first = round((monotonic() - started) * 1000)
+                        parts.append(chunk)
+                        yield text_delta(chunk)
+                answer = "".join(parts)
+            except Exception:
+                # A partial response must never be persisted as complete.
+                answer = ""
+
+            # A claim can end the iterator before any text arrives. Use the
+            # assignment decision made under the case lock for the SSE event.
+            status = await finish(run, "completed" if answer.strip() else "failed", answer)
             self.settled = True
-            if completed:
+            if status == "completed":
                 yield message_event("message_end", reply.id)
-            else:
+            elif status == "cancelled":
                 yield stream_error("STREAM_CANCELLED", "Case assignment changed")
-        except Exception:
-            await finish(run, "failed")
-            self.settled = True
-            yield stream_error("AI_PROVIDER_ERROR", "Response interrupted")
+            else:
+                yield stream_error("AI_PROVIDER_ERROR", "Response interrupted")
         finally:
             logger.info(
                 "chat=%s first_delta_ms=%s duration_ms=%s requests=1 input_tokens_est=%s output_tokens_est=%s",

@@ -118,6 +118,9 @@ Conflicts return 409
 (`CLIENT_MESSAGE_ID_CONFLICT`, `CASE_CLOSED`, `AI_UNAVAILABLE`, `STREAM_ACTIVE`,
 `NOT_RETRYABLE`, `MESSAGE_ALREADY_SAVED` or `QUESTION_UNAVAILABLE`).
 After the stream starts, an error event or EOF without message_end is incomplete.
+If an agent claims the case, the stream emits an error with code `STREAM_CANCELLED`
+even before the first text delta. The assistant reply stays cancelled. An empty
+provider response while AI still owns the case yields `AI_PROVIDER_ERROR`.
 Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCELLED.
 
 ## SSE contract
