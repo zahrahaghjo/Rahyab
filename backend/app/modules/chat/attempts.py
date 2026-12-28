@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException
 from app.database.session import SessionLocal
@@ -19,6 +20,7 @@ MAX_SECONDS = 90
 @dataclass
 class Run:
     reply: Message
+    passenger_id: UUID
     version: int
     # None means replay an existing attempt without calling the provider.
     history: list[tuple[str, str]] | None = None
@@ -29,100 +31,117 @@ def ai_owned(case: Case) -> bool:
 
 
 async def prepare(
-    case_id: UUID, passenger: UUID, request: ChatStreamRequest | MessageReference
+    session: AsyncSession,
+    case_id: UUID,
+    passenger: UUID,
+    request: ChatStreamRequest | MessageReference,
 ) -> Run:
-    async with SessionLocal.begin() as session:
-        case = await owned_case(session, case_id, passenger)
-        version = case.assignment_version
-        created = False
-        retry = isinstance(request, MessageReference)
-        if retry:
-            source = await session.scalar(
-                select(Message).where(
-                    Message.id == request.message_id,
-                    Message.case_id == case_id,
-                    Message.visibility == "public",
-                    Message.role == "assistant",
-                )
-            )
-            previous = await session.get(ChatAttempt, source.id) if source else None
-            if previous is None:
-                raise AppException(404, "ATTEMPT_NOT_FOUND", "Response not found")
-            question_id = previous.question_id
-        else:
-            source, created = await save_passenger_message(session, case, request)
-            question_id = source.id
+    # Auth's user lookup has already started this request's transaction.
+    # Release its connection and case lock before streaming, including replays.
+    try:
+        run = await _prepare(session, case_id, passenger, request)
+        await session.commit()
+        return run
+    except Exception:
+        await session.rollback()
+        raise
 
-        if not created:
-            existing = await session.scalar(
-                select(Message)
-                .join(ChatAttempt, ChatAttempt.reply_id == Message.id)
-                .where(ChatAttempt.source_id == source.id, Message.case_id == case_id)
-            )
-            if existing is not None:
-                expire(existing)
-                return Run(existing, version)
-            if not retry:
-                raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
-            expire(source)
-            if source.stream_status not in ("cancelled", "failed"):
-                raise AppException(
-                    409, "NOT_RETRYABLE", "Only interrupted responses can be retried"
-                )
 
-        if not ai_owned(case):
-            raise AppException(409, "AI_UNAVAILABLE", "Case is not assigned to AI")
-
-        active = await session.scalars(
+async def _prepare(
+    session: AsyncSession,
+    case_id: UUID,
+    passenger: UUID,
+    request: ChatStreamRequest | MessageReference,
+) -> Run:
+    case = await owned_case(session, case_id, passenger)
+    version = case.assignment_version
+    created = False
+    retry = isinstance(request, MessageReference)
+    if retry:
+        source = await session.scalar(
             select(Message).where(
+                Message.id == request.message_id,
                 Message.case_id == case_id,
+                Message.visibility == "public",
                 Message.role == "assistant",
-                Message.stream_status == "streaming",
             )
         )
-        for item in active:
-            expire(item)
-            if item.stream_status == "streaming":
-                raise AppException(409, "STREAM_ACTIVE", "Another response is in progress")
+        previous = await session.get(ChatAttempt, source.id) if source else None
+        if previous is None:
+            raise AppException(404, "ATTEMPT_NOT_FOUND", "Response not found")
+        question_id = previous.question_id
+    else:
+        source, created = await save_passenger_message(session, case, request)
+        question_id = source.id
 
-        turns = list(
-            await session.scalars(
-                select(Message)
-                .where(
-                    Message.case_id == case_id,
-                    Message.visibility == "public",
-                    Message.role.in_(("passenger", "agent", "assistant")),
-                    Message.stream_status == "completed",
-                )
-                .order_by(Message.created_at, Message.id)
+    if not created:
+        existing = await session.scalar(
+            select(Message)
+            .join(ChatAttempt, ChatAttempt.reply_id == Message.id)
+            .where(ChatAttempt.source_id == source.id, Message.case_id == case_id)
+        )
+        if existing is not None:
+            expire(existing)
+            return Run(existing, passenger, version)
+        if not retry:
+            raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
+        expire(source)
+        if source.stream_status not in ("cancelled", "failed"):
+            raise AppException(409, "NOT_RETRYABLE", "Only interrupted responses can be retried")
+
+    if not ai_owned(case):
+        raise AppException(409, "AI_UNAVAILABLE", "Case is not assigned to AI")
+
+    active = await session.scalars(
+        select(Message).where(
+            Message.case_id == case_id,
+            Message.role == "assistant",
+            Message.stream_status == "streaming",
+        )
+    )
+    for item in active:
+        expire(item)
+        if item.stream_status == "streaming":
+            raise AppException(409, "STREAM_ACTIVE", "Another response is in progress")
+
+    turns = list(
+        await session.scalars(
+            select(Message)
+            .where(
+                Message.case_id == case_id,
+                Message.visibility == "public",
+                Message.role.in_(("passenger", "agent", "assistant")),
+                Message.stream_status == "completed",
             )
+            .order_by(Message.created_at, Message.id)
         )
-        history = []
-        for turn in turns:
-            history.append((turn.role, turn.content))
-            if turn.id == question_id:
-                break
-        else:
-            raise AppException(409, "QUESTION_UNAVAILABLE", "Original question unavailable")
-        reply = Message(
-            case_id=case_id,
-            role="assistant",
-            visibility="public",
-            content="",
-            stream_status="streaming",
-            created_at=func.clock_timestamp(),
+    )
+    history = []
+    for turn in turns:
+        history.append((turn.role, turn.content))
+        if turn.id == question_id:
+            break
+    else:
+        raise AppException(409, "QUESTION_UNAVAILABLE", "Original question unavailable")
+    reply = Message(
+        case_id=case_id,
+        role="assistant",
+        visibility="public",
+        content="",
+        stream_status="streaming",
+        created_at=func.clock_timestamp(),
+    )
+    session.add(reply)
+    await session.flush()
+    session.add(
+        ChatAttempt(
+            reply_id=reply.id,
+            source_id=source.id,
+            question_id=question_id,
+            assignment_version=version,
         )
-        session.add(reply)
-        await session.flush()
-        session.add(
-            ChatAttempt(
-                reply_id=reply.id,
-                source_id=source.id,
-                question_id=question_id,
-                assignment_version=version,
-            )
-        )
-        return Run(reply, version, history)
+    )
+    return Run(reply, passenger, version, history)
 
 
 def expire(reply: Message | PublicMessage):
@@ -135,15 +154,21 @@ def expire(reply: Message | PublicMessage):
 
 async def current(run: Run) -> bool:
     async with SessionLocal() as session:
-        case = await session.get(Case, run.reply.case_id)
+        case = await session.scalar(
+            select(Case).where(Case.id == run.reply.case_id, Case.passenger_id == run.passenger_id)
+        )
         return bool(case and ai_owned(case) and case.assignment_version == run.version)
 
 
 async def finish(run: Run, status: str, content: str = "") -> bool:
     async with SessionLocal.begin() as session:
-        case = await session.get(Case, run.reply.case_id, with_for_update=True)
-        reply = await session.get(Message, run.reply.id, with_for_update=True)
-        if reply.stream_status != "streaming":
+        case = await owned_case(session, run.reply.case_id, run.passenger_id)
+        reply = await session.scalar(
+            select(Message)
+            .where(Message.id == run.reply.id, Message.case_id == case.id)
+            .with_for_update()
+        )
+        if reply is None or reply.stream_status != "streaming":
             return False
         if not ai_owned(case) or case.assignment_version != run.version:
             status = "cancelled"

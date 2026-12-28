@@ -1,0 +1,115 @@
+"""Use a private PostgreSQL schema. No model key or network provider required."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from app.database.base import Base
+from app.models import Case, ChatAttempt, Message
+from app.modules.chat import attempts, provider
+
+
+@pytest_asyncio.fixture
+async def session_factory(monkeypatch):
+    # Also used by the shared client and accounts_and_trips fixtures.
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set TEST_DATABASE_URL to an isolated postgresql+asyncpg test database")
+    schema = "chat_test_" + uuid4().hex
+    engine = create_async_engine(url, execution_options={"schema_translate_map": {None: schema}})
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(CreateSchema(schema))
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(attempts, "SessionLocal", factory)
+        try:
+            yield factory
+        finally:
+            async with engine.begin() as conn:
+                await conn.execute(DropSchema(schema, cascade=True))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_stream_and_retry(client, accounts_and_trips, session_factory, monkeypatch):
+    owner = accounts_and_trips["passenger_a_id"]
+    async with session_factory.begin() as session:
+        case = Case(
+            passenger_id=owner,
+            trip_id=accounts_and_trips["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Lost bag",
+        )
+        session.add(case)
+        await session.flush()
+        session.add(
+            Message(
+                case_id=case.id,
+                sender_id=accounts_and_trips["agent_id"],
+                role="agent",
+                visibility="internal",
+                content="private",
+            )
+        )
+
+    login = await client.post(
+        "/api/v1/auth/login", json={"username": "passenger-a", "password": "passenger-a-password"}
+    )
+    assert login.status_code == 200
+    root = f"/api/v1/cases/{case.id}"
+    calls = []
+
+    async def offline(case_id, history):
+        calls.append((case_id, history))
+        await asyncio.sleep(0.05)
+        yield "first "
+        if len(calls) == 1:
+            raise RuntimeError("Simulated interruption")
+        yield "second"
+
+    monkeypatch.setattr(provider, "generate", offline)
+    body = {"content": "lost bag", "client_message_id": str(uuid4())}
+    failed = await client.post(root + "/chat/stream", json=body)
+    assert failed.status_code == 200
+    assert failed.headers["content-type"].startswith("text/event-stream")
+    assert "event: text_delta" in failed.text and "AI_PROVIDER_ERROR" in failed.text
+    assert "event: message_end" not in failed.text
+    replay = await client.post(root + "/chat/stream", json=body)
+    assert "STREAM_FAILED" in replay.text
+    assert calls == [(case.id, [("passenger", "lost bag")])]
+    history = (await client.get(root + "/messages")).json()
+    assert history["total"] == 2
+    reply, question = history["items"]
+    assert reply["can_retry"] and reply["stream_status"] == "failed" and reply["content"] == ""
+    assert question["content"] == "lost bag"
+    retry = {"message_id": reply["id"]}
+    results = await asyncio.gather(
+        *(client.post(root + "/chat/retry", json=retry) for _ in range(2))
+    )
+    assert all(r.status_code == 200 for r in results)
+    assert any("event: message_end" in r.text for r in results)
+    assert calls == [(case.id, [("passenger", "lost bag")])] * 2
+    async with session_factory() as session:
+        messages = list(
+            await session.scalars(
+                select(Message).where(Message.visibility == "public").order_by(Message.created_at)
+            )
+        )
+        assert [m.stream_status for m in messages] == ["completed", "failed", "completed"]
+        assert messages[0].sender_id == owner
+        assert messages[2].content == "first second"
+        assert len(list(await session.scalars(select(ChatAttempt)))) == 2
+
+    conflict = await client.post(root + "/chat/stream", json={**body, "content": "different"})
+    assert conflict.status_code == 409
+    new = await client.post(root + "/chat/stream", json={**body, "client_message_id": str(uuid4())})
+    assert "event: message_end" in new.text
+    assert len(calls) == 3

@@ -16,6 +16,8 @@ async def generate(case_id, history):
         ),
     )
     async with open_provider() as provider:
-        async with aclosing(stream_follow_up(context, provider)) as chunks:
+        async with aclosing(
+            stream_follow_up(context, provider, expected_case_id=case_id)
+        ) as chunks:
             async for chunk in chunks:
                 yield chunk

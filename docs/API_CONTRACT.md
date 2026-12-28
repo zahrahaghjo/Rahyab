@@ -1,16 +1,36 @@
 # API contract baseline
 
-This document describes the team target. The passenger chat branch implements health checks and the three passenger routes described below. Other groups remain targets until verified.
+This document is the shared API contract. Keep implemented routes, schemas, models, and this document aligned; routes listed here are not necessarily all implemented.
 
 ## Conventions
 
 - Base path: `/api/v1`
 - JSON request/response fields: `snake_case`
 - IDs: UUID strings; timestamps: ISO-8601 UTC
-- Authentication: `Authorization: Bearer <JWT>` for protected endpoints
+- Authentication: HttpOnly `rahyab_access_token` cookie for protected browser endpoints
 - Lists: `{"items":[],"total":0,"page":1,"page_size":10}`
 - Errors: `{"error":{"code":"RESOURCE_NOT_FOUND","message":"...","details":null}}`
 - Expected statuses: 200, 201, 204, 400, 401, 403, 404, 409, 422, 500, 503
+
+## Pagination and HTTP errors
+
+Paginated reads accept integer query parameters `page` (default 1, minimum 1)
+and `page_size` (default 10, range 1–100). Apply authorization and filters
+before counting. Order by a stable key with a unique tie-breaker before
+pagination. `total` counts all matching rows. A page beyond the last returns
+200 with empty `items` and the original total.
+
+Invalid pagination parameters return HTTP 422. For example, `?page=0` yields:
+
+```json
+{"error":{"code":"VALIDATION_ERROR","message":"Request validation failed","details":[{"loc":["query","page"],"msg":"Input should be greater than or equal to 1","type":"greater_than_equal"}]}}
+```
+
+Use `error.code` for client logic. Validation details contain one entry per
+issue. Other errors may have null details. Unexpected HTTP 500 responses use
+`INTERNAL_SERVER_ERROR` without diagnostic data. OpenAPI declares the shared
+`ErrorResponse` for 422 and 500. Document additional errors per endpoint.
+Errors after SSE streaming begins follow the SSE contract below.
 
 ## Roles and model vocabulary
 
@@ -40,6 +60,15 @@ These values differ from earlier contract drafts. Do not support both sets impli
 
 Routes are proposed until implemented. API owners must specify exact Pydantic schemas, filters, status codes, and role permissions in the PR that adds each group.
 
+### Auth and trips
+
+- `POST /auth/login` accepts `username` and `password`; it sets an HttpOnly, SameSite=Lax `rahyab_access_token` cookie and returns `expires_in` and a safe `user` object with `id`, `username`, and `role`. The cookie is Secure in production.
+- `GET /auth/me` returns the authenticated user's `id`, `username`, and `role`.
+- `POST /auth/logout` clears the authentication cookie and returns 204.
+- Browser requests that set or clear authentication state, and protected state-changing requests, must send an `Origin` matching the configured CORS origin allowlist. The frontend sends cookies with `credentials: include`.
+- Trip endpoints are passenger-only. `GET /trips` returns the standard paginated envelope, ordered by `started_at` descending, with `id`, `vehicle_id`, `vehicle_model`, `vehicle_plate_number`, `started_at`, and `ended_at` per item. `page` defaults to 1 and `page_size` defaults to 10 (maximum 100).
+- `GET /trips/{trip_id}` returns the same trip fields. A trip that does not belong to the authenticated passenger returns 404.
+
 ## Important request fields
 
 - Case creation: `trip_id`, `item_type`, `description`, `client_message_id`
@@ -51,24 +80,21 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 - Handover: `idempotency_key`
 - Case claim/reassignment/close: operation-specific idempotency key; reassignment/closure reason where applicable
 
-Logout must invalidate the current session/token according to the agreed JWT strategy. If access tokens are stateless, document the revocation/expiry behavior instead of exposing a logout endpoint that only appears to revoke a token.
-
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 
 ## Passenger chat integration
 
-The following details are branch proposals for team review. All paths use the
-base prefix above. Apply Alembic revision `348cbd27df02` before using chat.
-Until shared authentication is available, set a private backend `JWT_SECRET`.
-Use an HS256 bearer token with an existing passenger UUID in `sub` and a future
-`exp`. The built-in development secret is rejected. No token minting route is added.
+Apply Alembic revision `348cbd27df02`. All three routes use the Auth and trips
+cookie flow above. Log in using `POST /auth/login` with a passenger account.
+Use `credentials: "include"` on login, history, stream and retry. Both POST
+routes require an allowed Origin. The server reads the passenger ID from the
+authenticated user. A case outside that passenger's scope returns 404.
 
-Open `/cases/<case-uuid>` on the frontend and enter the token without the Bearer
-prefix. It stays in component memory. Sample IDs such as `case-1` still use mock
-pages. Use an existing unassigned `ai_handling` case owned by the passenger.
-The shared AI module selects the provider and supplies offline mock mode.
-If the module is missing, the question stays saved and the attempt fails
-with an SSE `AI_PROVIDER_ERROR`. Retry after the AI module is available.
+AI integration targets the shared `app.ai` service with
+`stream_follow_up(context, provider, expected_case_id=case_id)` using the
+authorized case. Without that module, history remains available and an accepted
+question is preserved with a failed attempt and an SSE `AI_PROVIDER_ERROR`.
+Retry once the service is available.
 
 - GET `/cases/{case_id}/messages` returns the public, newest-first paginated
   history (page starts at 1, page_size 1–100, default 10). Each item contains
@@ -84,9 +110,11 @@ with an SSE `AI_PROVIDER_ERROR`. Retry after the AI module is available.
   Concurrent retries of the same reply resolve to one attempt. To retry a later
   failure, use that later response ID.
 
-Before streaming, errors use the JSON envelope. Expect 401 for invalid credentials,
-403 for another role, 404 for inaccessible cases or missing attempts, 422 for
-invalid input and 503 for missing auth configuration. Conflicts return 409
+Before streaming, errors use the JSON envelope. Expect 401 for a missing, invalid
+or expired cookie, 403 for a non-passenger or disallowed/missing POST Origin
+(`CSRF_VALIDATION_FAILED`), 404 for inaccessible cases or missing attempts,
+and 422 for invalid input. Origin validation precedes cookie validation.
+Conflicts return 409
 (`CLIENT_MESSAGE_ID_CONFLICT`, `CASE_CLOSED`, `AI_UNAVAILABLE`, `STREAM_ACTIVE`,
 `NOT_RETRYABLE`, `MESSAGE_ALREADY_SAVED` or `QUESTION_UNAVAILABLE`).
 After the stream starts, an error event or EOF without message_end is incomplete.
@@ -94,7 +122,7 @@ Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCEL
 
 ## SSE contract
 
-`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and bearer authorization.
+`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
 
 Events:
 
