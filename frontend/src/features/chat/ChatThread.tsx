@@ -46,7 +46,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
             <li
               key={message.id}
               className={`flex max-w-[90%] flex-col gap-1.5 sm:max-w-[78%] ${
-                isPassenger ? 'self-end items-end' : 'self-start items-start'
+                isPassenger ? 'self-start items-start' : 'self-end items-end'
               }`}
             >
               <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted">
@@ -70,8 +70,8 @@ export function ChatThread({ caseId }: ChatThreadProps) {
               <div
                 className={`px-4 py-3 text-sm leading-7 shadow-sm ${
                   isPassenger
-                    ? 'rounded-2xl rounded-bl-md bg-gradient-to-br from-brand to-brand-strong text-white'
-                    : 'rounded-2xl rounded-br-md border border-line/80 bg-surface text-ink'
+                    ? 'rounded-2xl rounded-br-md bg-gradient-to-br from-brand to-brand-strong text-white'
+                    : 'rounded-2xl rounded-bl-md border border-line/80 bg-surface text-ink'
                 }`}
               >
                 {message.content}
