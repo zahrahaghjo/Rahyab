@@ -6,7 +6,7 @@ Priorities: **P0** contract prerequisite, **P1** required product behavior, **P2
 |---|---|---|---|
 | T01 | P0 | Reconcile API and data contract | Agree roles and enums; login transport; case/found-item fields; idempotency; revision fields; align `API_CONTRACT.md` and `ERD.md`. |
 | T02 | P0 | Complete domain schema | Add case tracking/revision as agreed; canonical physical-item merge reference; AI generation attempt/idempotency persistence; add forward Alembic migration. |
-| T03 | P1 | Authentication and trips | See [`BACKEND_LAYER_2_TASKS.md`](BACKEND_LAYER_2_TASKS.md) for ordered subtasks, logout decision, API acceptance, and source references. |
+| T03 | P1 | Authentication and trips | Password hashing; login/logout/current-user; JWT expiry/revocation; role and ownership dependencies; passenger trip list/detail; tests based on project brief pages 3 and 13. |
 | T04 | P1 | Seed data | Repeatable command for two passengers, two agents, shared-car trips at 19:24 and 19:51, another-vehicle trip per passenger, four independent chats, and an extra case; document test credentials. |
 | T05 | P1 | Case lifecycle | Create case with initial message and tracking code; passenger/support queues (waiting, mine, closed); item-type filter and tracking lookup; atomic claim; reassignment; close with reason; history. |
 | T06 | P1 | Chat and notes | Authorized history; public passenger/agent replies; private notes; client message ID dedupe; preserve drafts after rejected sends. |
