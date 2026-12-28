@@ -1,8 +1,8 @@
-# AI service contracts and client (Trello 10.1–10.2)
+# AI providers (Trello 10.1–10.3)
 
 This package defines the boundary for passenger follow-up questions and support
-summaries. The schemas, provider protocol, exception hierarchy and OpenAI-compatible
-client are implemented. The diagram shows planned integration with other modules.
+summaries. The contracts, real and offline providers, settings and factory are implemented.
+The diagram shows planned integration with other modules.
 
 ```mermaid
 flowchart LR
@@ -16,31 +16,88 @@ flowchart LR
     Provider --> Offline[Deterministic offline provider]
 ```
 
-## Using the client (10.2)
+## Configuration (10.3)
 
-Pass a trusted OpenRouter or Liara API base URL including its version and any
-project path, without `/chat/completions`. Supply the key separately. Only pass
-authorized `ModelMessage` values. Configuration and selection remain pending.
+`AISettings` reads backend process variables and an optional `.env` in the
+working directory when instantiated. Run from `backend/` to use its local file.
+Process variables take precedence. Keep credentials out of source control,
+URLs, browser code and logs. No shared settings changes are required.
+
+Default offline configuration (all four variables can be omitted)
+
+```dotenv
+LLM_MODE=mock
+LLM_BASE_URL=
+LLM_API_KEY=
+LLM_MODEL=
+```
+
+[OpenRouter](https://openrouter.ai/docs/quickstart) example
+
+```dotenv
+LLM_MODE=real
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=<openrouter-key>
+LLM_MODEL=<organization>/<model-id>
+```
+
+[Liara](https://docs.liara.ir/ai/quick-start/) example
+
+```dotenv
+LLM_MODE=real
+LLM_BASE_URL=https://ai.liara.ir/api/v1/<service-id>
+LLM_API_KEY=<liara-key>
+LLM_MODEL=<model-id>
+```
+
+Replace placeholders with values from the same provider. Use the trusted HTTPS
+base URL without credentials, query, fragment or the `/chat/completions` suffix.
+Real mode requires all three nonblank values. Invalid settings raise a validation
+error when loading settings. There is no automatic fallback. Reopen the provider
+scope with fresh settings after switching modes.
+
+## Chat integration
+
+Open one scope for the application lifetime and inject its provider into Chat.
+The example uses a shorter scope for a standalone operation. Pass only authorized
+`ModelMessage` values. Close the generator on early exit, and keep the provider
+scope alive until all streams finish.
 
 ```python
 from contextlib import aclosing
-from app.ai.openai_provider import OpenAIProvider
+from app.ai.factory import open_provider
 
-provider = OpenAIProvider(base_url=base_url, api_key=api_key, model=model)
-# Choose one operation per request.
-text = await provider.complete(messages)
-
-# Streaming alternative
-async with aclosing(provider.stream(messages)) as chunks:
-    async for fragment in chunks:
-        await consume(fragment)
+async def run_chat(messages, consume):
+    async with open_provider() as provider:
+        async with aclosing(provider.stream(messages)) as chunks:
+            async for fragment in chunks:
+                await consume(fragment)
 ```
 
-By default each call closes its own HTTPX client (30-second inactivity timeout,
-no retries or redirects). For pooling, inject a dedicated `client=` with retries
-disabled and close it in the caller. Use `aclosing` when leaving iteration early.
-Text completions require a nonblank answer and `finish_reason="stop"`. Streams
-also require a final `[DONE]` event. A length limit or premature EOF is a failure.
+For a single complete result use `await provider.complete(messages)` inside
+the scope instead. The factory accepts an explicit `AISettings` instance and
+an optional dedicated `client=`. It closes its own HTTPX client on exit.
+The caller closes any injected client and should disable retries. Mock mode
+creates no HTTP client. Keep these dependencies out of public request bodies.
+
+The real client uses a 30-second inactivity timeout by default with no retries
+or redirects. Text completions require a nonblank answer and `finish_reason="stop"`.
+Streams also require a final `[DONE]` event. A length limit or premature EOF
+is a failure.
+
+## Local offline checks
+
+From the repository root with backend development dependencies installed, run
+
+```bash
+backend/.venv/bin/python -m pytest -q tests/backend/ai
+backend/.venv/bin/python -m pytest -q
+```
+
+The mock returns fixed demonstration text without echoing input. Completion is
+immediate. Streaming emits one fragment per second for four seconds. Only test
+code should construct `MockProvider(chunk_delay=0, fail_after_two=True)` to
+simulate failure after two fragments. No environment or API flag enables failure.
 
 ## Input boundary
 
@@ -115,7 +172,8 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
   duplicate stream behavior. A generation-attempt table is one option.
 - Confirm summary API and persistence ownership, review permissions, version
   constraints and the public chat revision mechanism with the team.
-- Confirm agent role mapping and provider configuration with the relevant owners.
+- Confirm agent role mapping and application startup wiring with the relevant owners.
+  Coordinate any future migration to shared settings or env examples with the lead.
   HTTP endpoints, authorization, transactions and SSE formatting stay outside AI.
 
 ## Trello roadmap
