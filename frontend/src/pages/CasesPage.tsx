@@ -19,7 +19,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import {
   CasesIllustration,
   caseStatusMeta,
-  itemCategoryMeta,
+  itemTypeMeta,
   mockCases,
   TrackingCode,
 } from '../features/cases';
@@ -38,14 +38,10 @@ const filters: { key: CaseFilter; label: string }[] = [
 function matchesFilter(status: CaseStatus, filter: CaseFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'active') {
-    return (
-      status === 'open' ||
-      status === 'in_progress' ||
-      status === 'waiting_for_user'
-    );
+    return status === 'ai_handling' || status === 'in_progress';
   }
-  if (filter === 'waiting') return status === 'waiting_for_support';
-  return status === 'resolved' || status === 'closed';
+  if (filter === 'waiting') return status === 'waiting_agent';
+  return status === 'closed';
 }
 
 export function CasesPage() {
@@ -54,9 +50,7 @@ export function CasesPage() {
     matchesFilter(item.status, filter),
   );
   const totalCases = mockCases.length;
-  const openCount = mockCases.filter(
-    (item) => item.status !== 'closed' && item.status !== 'resolved',
-  ).length;
+  const openCount = mockCases.filter((item) => item.status !== 'closed').length;
   const closedCount = totalCases - openCount;
 
   const percentOf = (count: number) =>
@@ -203,7 +197,7 @@ export function CasesPage() {
         <div className="grid gap-3">
           {visibleCases.map((item, index) => {
             const status = caseStatusMeta[item.status];
-            const ItemIcon = itemCategoryMeta[item.item_category].icon;
+            const ItemIcon = itemTypeMeta[item.item_type].icon;
             return (
               <Link
                 key={item.id}

@@ -1,12 +1,8 @@
 export type CaseStatus =
-  | 'open'
-  | 'waiting_for_user'
-  | 'waiting_for_support'
-  | 'in_progress'
-  | 'resolved'
-  | 'closed';
+  'ai_handling' | 'waiting_agent' | 'in_progress' | 'closed';
 
-export type ItemCategory =
+// Temporary presentation values until the backend item_type vocabulary is agreed.
+export type ItemType =
   'bag' | 'documents' | 'electronics' | 'clothing' | 'other';
 
 export interface Operator {
@@ -19,7 +15,7 @@ export interface CaseSummary {
   tracking_code: string;
   trip_id: string;
   title: string;
-  item_category: ItemCategory;
+  item_type: ItemType;
   description: string;
   status: CaseStatus;
   assigned_operator: Operator | null;

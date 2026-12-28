@@ -19,8 +19,8 @@ import { buttonClassName } from '../components/common/buttonStyles';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
 import { PageHeader } from '../components/common/PageHeader';
-import { createMockCase, itemCategories } from '../features/cases';
-import type { CaseSummary, ItemCategory } from '../features/cases';
+import { createMockCase, itemTypes } from '../features/cases';
+import type { CaseSummary, ItemType } from '../features/cases';
 import { addMockCaseMessage, createPassengerMessage } from '../features/chat';
 import { getMockTrip } from '../features/trips';
 import { formatDateTime } from '../utils/formatDate';
@@ -30,7 +30,7 @@ type CopyStatus = 'idle' | 'copied' | 'failed';
 export function NewCasePage() {
   const { tripId } = useParams();
   const trip = getMockTrip(tripId);
-  const [itemCategory, setItemCategory] = useState<ItemCategory>('bag');
+  const [itemType, setItemType] = useState<ItemType>('bag');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [createdCase, setCreatedCase] = useState<CaseSummary | null>(null);
@@ -62,7 +62,7 @@ export function NewCasePage() {
     const trimmedDescription = description.trim();
     const newCase = createMockCase({
       trip_id: trip.id,
-      item_category: itemCategory,
+      item_type: itemType,
       description: trimmedDescription,
     });
     addMockCaseMessage(
@@ -153,7 +153,7 @@ export function NewCasePage() {
                 setCreatedCase(null);
                 setCopyStatus('idle');
                 setDescription('');
-                setItemCategory('bag');
+                setItemType('bag');
               }}
               className="mt-4 cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-brand transition-colors hover:text-brand-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
             >
@@ -195,23 +195,23 @@ export function NewCasePage() {
           <form onSubmit={handleSubmit} className="space-y-6" noValidate>
             <div>
               <label
-                htmlFor="item_category"
+                htmlFor="item_type"
                 className="mb-2 block text-sm font-semibold text-ink"
               >
                 نوع شیء
               </label>
               <div className="relative">
                 <select
-                  id="item_category"
-                  value={itemCategory}
+                  id="item_type"
+                  value={itemType}
                   onChange={(event) =>
-                    setItemCategory(event.target.value as ItemCategory)
+                    setItemType(event.target.value as ItemType)
                   }
                   className="min-h-12 w-full cursor-pointer appearance-none rounded-xl border border-line bg-surface px-4 py-3 pl-10 text-sm text-ink transition-colors hover:border-brand/40 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10"
                 >
-                  {itemCategories.map((category) => (
-                    <option key={category.value} value={category.value}>
-                      {category.label}
+                  {itemTypes.map((type) => (
+                    <option key={type.value} value={type.value}>
+                      {type.label}
                     </option>
                   ))}
                 </select>
