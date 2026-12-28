@@ -1,4 +1,4 @@
-# Project documentation
+﻿# Project documentation
 
 Read these documents in this order when starting work:
 
@@ -13,3 +13,4 @@ Read these documents in this order when starting work:
 `INTEGRATION_CHECKLIST.md` tracks integration readiness. `RESULTS.md` belongs at the repository root and must contain actual outcomes only.
 
 These documents describe the intended project, not proof that a feature is implemented. Check the source and mark implementation status explicitly when updating them.
+

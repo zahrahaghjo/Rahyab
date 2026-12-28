@@ -1,4 +1,4 @@
-# RahYab Starter
+﻿# RahYab Starter
 Monorepo starter: React + TypeScript + Vite, FastAPI, PostgreSQL, SQLAlchemy Async, Alembic.
 
 ## Requirements
@@ -25,4 +25,5 @@ URLs: frontend http://localhost:5173, backend http://localhost:8000, Swagger htt
 ## Migrations
 After models are added: `cd backend`, `alembic revision --autogenerate -m "message"` then `alembic upgrade head`.
 
-Read `agent.md` and `docs/README.md` before coding. `docs/API_CONTRACT.md` and `docs/ERD.md` describe the agreed target and current starter schema; check implementation status before relying on an endpoint. This is a runnable foundation; business endpoints, auth, AI, SSE, matching and reservation logic are intentionally left to the team.
+Read `AGENTS.md` and `docs/README.md` before coding. `docs/API_CONTRACT.md` and `docs/ERD.md` describe the agreed target and current starter schema; check implementation status before relying on an endpoint. This is a runnable foundation; business endpoints, auth, AI, SSE, matching and reservation logic are intentionally left to the team.
+
