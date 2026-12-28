@@ -68,7 +68,8 @@ async def test_stream_and_retry(client, accounts_and_trips, session_factory, mon
     root = f"/api/v1/cases/{case.id}"
     calls = []
 
-    async def offline(case_id, history):
+    async def offline(case_id, history, *, on_attempt):
+        on_attempt(1)
         calls.append((case_id, history))
         await asyncio.sleep(0.05)
         yield "first "
@@ -135,7 +136,8 @@ async def test_assignment_during_stream(
     )
     assert login.status_code == 200
 
-    async def offline(case_id, history):
+    async def offline(case_id, history, *, on_attempt):
+        on_attempt(1)
         if scenario == "empty":
             return
         if scenario == "after_first":
@@ -196,7 +198,8 @@ async def test_claim_while_provider_waits_for_first_chunk(
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def blocked_provider(case_id, history):
+    async def blocked_provider(case_id, history, *, on_attempt):
+        on_attempt(1)
         started.set()
         try:
             await asyncio.Event().wait()  # Only cancellation can unblock the first read.

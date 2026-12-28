@@ -18,9 +18,11 @@ def estimate(text):
     return sum((len(t) + 3) // 4 for t in re.findall(r"\w+|[^\w\s]", text))
 
 
-async def chunks(run):
+async def chunks(run, on_attempt):
     # Check assignment during slow provider reads as well as between deltas.
-    async with aclosing(provider.generate(run.reply.case_id, run.history)) as source:
+    async with aclosing(
+        provider.generate(run.reply.case_id, run.history, on_attempt=on_attempt)
+    ) as source:
         while True:
             pending = asyncio.create_task(anext(source))
             try:
@@ -63,8 +65,8 @@ class ChatResponse(StreamingResponse):
     async def events(self):
         run = self.run
         reply = run.reply
-        yield message_event("message_start", reply.id)
         if run.history is None:
+            yield message_event("message_start", reply.id)
             if reply.stream_status == "completed":
                 yield text_delta(reply.content)
                 yield message_event("message_end", reply.id)
@@ -75,9 +77,17 @@ class ChatResponse(StreamingResponse):
         started = monotonic()
         first = None
         parts = []
+        requests = 0
+
+        def record_attempt(number: int) -> None:
+            # RetryPolicy numbers attempts from one, before the first delta.
+            nonlocal requests
+            requests = number
+
         try:
+            yield message_event("message_start", reply.id)
             try:
-                async with aclosing(chunks(run)) as stream:
+                async with aclosing(chunks(run, record_attempt)) as stream:
                     while True:
                         with anyio.fail_after(max(0, MAX_SECONDS - (monotonic() - started))):
                             chunk = await anext(stream, None)
@@ -106,10 +116,11 @@ class ChatResponse(StreamingResponse):
                 yield stream_error("AI_PROVIDER_ERROR", "Response interrupted")
         finally:
             logger.info(
-                "chat=%s first_delta_ms=%s duration_ms=%s requests=1 input_tokens_est=%s output_tokens_est=%s",
+                "chat=%s first_delta_ms=%s duration_ms=%s requests=%s input_tokens_est=%s output_tokens_est=%s",
                 reply.id,
                 first,
                 round((monotonic() - started) * 1000),
+                requests,
                 3 + sum(4 + estimate(text) for _, text in run.history),
                 estimate("".join(parts)),
             )
