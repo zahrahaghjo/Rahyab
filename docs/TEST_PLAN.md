@@ -1,6 +1,6 @@
 # Acceptance test plan
 
-The test suite should use PostgreSQL and a deterministic local AI mock; tests must not require internet access or a real model key. These are planned scenarios, not claims that tests currently exist or pass.
+The test suite should use PostgreSQL and a deterministic local AI mock; tests must not require internet access or a real model key. These are planned scenarios, not claims that tests currently exist or pass. The seed command must create two passengers, two agents, shared-car trips at 19:24 and 19:51, another-vehicle trip per passenger, four independent chats, and an extra case.
 
 | ID | Scenario | Expected result |
 |---|---|---|
@@ -19,6 +19,15 @@ The test suite should use PostgreSQL and a deterministic local AI mock; tests mu
 | A13 | Add a passenger correction during summary generation | Old result is marked stale/rejected; current summary reflects original distinguishing detail and latest correction; agent edits survive late response. |
 | A14 | Search item with no candidate case and inspect passenger/AI payloads | Item remains available; private driver marker is absent from passenger data and AI input. |
 
+## Required scenario details
+
+- **Core six (brief page 13):** A01 access; A02 duplicate message ID/new ID; A03 competing agent claims and replies; A04 escalation/claim during stream; A05 competing reservations; A06 replay old cancellation after a newer reservation.
+- **Merge cases:** A07 merges two confirmed reports with at most one active reservation; A08 rejects merging two independently reserved items and leaves both unchanged. Verify every historical code resolves to the canonical item's status/history, while a visually similar report from another vehicle stays independent.
+- **Handover failures:** A09 injects an exception before transaction commit and reads back via a new DB connection; A10 commits all writes but drops the response and retries the same request. Verify one history entry and one passenger confirmation.
+- **Manual stale-response scenario:** Delay a case read by three seconds, reassign during the delay, then deliver the old response. Both list and detail retain the new agent; old agent draft remains but sending is denied by UI and API; new agent can reply.
+- **Four-chat scenario:** Start four independent streams with one chunk per second and completion around four seconds. After first delta, write an internal note to another case before streams end. Note appears once, messages stay case-scoped, and model/backend can each be interrupted independently.
+- **Summary token scenario:** Construct more than 180 estimated tokens, request a summary, then send a color correction during generation. The next prompt stays at most 180 per the estimator in `ARCHITECTURE.md`, preserves the early strap detail and latest color, and cannot overwrite agent edits with late output.
+
 ## Reporting
 
-For each executed scenario, record command/setup, actual result, and database assertions in root `RESULTS.md`. For concurrent cases, ensure requests overlap rather than running sequentially. For AI streams, record first-delta latency, total time, request count, and estimated input/output tokens per chat.
+For each executed scenario, record command/setup, expected result, actual result, and database assertions in root `RESULTS.md`. For concurrent cases, ensure requests overlap rather than running sequentially. For AI streams, record first-delta latency, total time, request count, and estimated input/output tokens per chat. An optional real-provider smoke check does not replace offline tests; never record an unrun scenario as passed.

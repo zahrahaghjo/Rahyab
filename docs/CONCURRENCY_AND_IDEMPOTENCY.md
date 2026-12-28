@@ -37,3 +37,5 @@ Within one transaction: verify current case agent and active reservation; update
 ## Stale reads and events
 
 Increment a case `revision` for relevant state changes and return it in case responses/events. The client applies a response only if its revision is not older than the current one. Keep `assignment_version` for assignment-specific conflict detection if useful; it does not replace a general case revision.
+
+The brief requires new messages and assignment changes to appear in two browsers within two seconds without manual reload. Verify the chosen update transport against that target and preserve local support drafts during updates and reassignment.

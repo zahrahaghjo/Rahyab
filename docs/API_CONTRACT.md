@@ -30,7 +30,7 @@ These values differ from earlier contract drafts. Do not support both sets impli
 
 ## Endpoint groups (target)
 
-- Auth: `POST /auth/login`, `GET /auth/me`
+- Auth: `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
 - Trips: `GET /trips`, `GET /trips/{trip_id}`
 - Cases: `POST /cases`, `GET /cases`, `GET /cases/{case_id}`, `POST /cases/{case_id}/claim`, `POST /cases/{case_id}/assign`, `PATCH /cases/{case_id}/status`, `GET /cases/{case_id}/history`
 - Messages: `GET /cases/{case_id}/messages`, `POST /cases/{case_id}/messages`, `POST /cases/{case_id}/chat/stream`, `POST /cases/{case_id}/internal-notes`, `POST /cases/{case_id}/chat/retry`
@@ -43,12 +43,15 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 ## Important request fields
 
 - Case creation: `trip_id`, `item_type`, `description`, `client_message_id`
+- Case reads/list: include stable case tracking code, status, current responder mode, revision, and latest passenger-message persistence state where relevant; list filters include queue, tracking code, and item type.
 - Message creation: `content`, `client_message_id`
 - Found item: `vehicle_id`, `item_type`, `description`, `location`, `private_marker`, `found_at`
 - Reservation: `case_id`, `found_item_id`, `reason`, `idempotency_key`
 - Cancellation: `reason`, `idempotency_key`
 - Handover: `idempotency_key`
 - Case claim/reassignment/close: operation-specific idempotency key; reassignment/closure reason where applicable
+
+Logout must invalidate the current session/token according to the agreed JWT strategy. If access tokens are stateless, document the revocation/expiry behavior instead of exposing a logout endpoint that only appears to revoke a token.
 
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 

@@ -37,7 +37,8 @@ Feature pages and components call RTK Query endpoints through `src/api/`. Shared
 
 - Normal reads and writes use the documented JSON API.
 - Assistant generation uses POST plus SSE via `fetch` and `ReadableStream` because the request includes a body and authorization headers.
-- Support-panel updates may initially use short-interval polling with server revisions. Confirm the two-second acceptance target under expected load; use a separate event stream if polling cannot meet it.
+- Support-panel updates may initially use short-interval polling with server revisions. The brief requires messages and assignment changes to reach both browsers within two seconds without manual refresh; verify polling against this target or use a separate event stream.
+- Opening a chat must not stop an assistant stream. Explicit escalation followed by an agent claim must stop/supersede it.
 
 ## Handover transaction
 
@@ -50,3 +51,15 @@ See `MODULE_MAP.md` for module responsibilities. Cases own assignment and case l
 ## Consistency
 
 Database constraints protect uniqueness under concurrency. Services translate constraint conflicts to stable API errors. Mutations return a monotonic case revision and assignment version so clients can ignore stale responses. Audit/history rows are written in the same transaction as the state change they describe.
+
+## Design alternative
+
+The selected design is a modular monolith: it keeps one database transaction boundary for reservation, handover, history, and passenger confirmation, while module boundaries keep ownership explicit. A separate service per domain could scale independently, but would make the required atomic handover and reliable event delivery harder to guarantee and would add deployment/communication work that is not justified by this seven-day project. Revisit this choice only with measured need. The project README should cite an executed acceptance test (especially A09/A10) when the implementation exists; do not present an unrun test as evidence.
+
+## AI test mode and observability
+
+The frontend talks to the same backend in mock and real-provider modes. The offline mock emits a chunk each second and completes in about four seconds; it must be cancellable after chunk two. Support-note writes remain available while four independent mock chats stream. Log per chat: first-delta latency, total response time, request count, and estimated input/output tokens. Tests must not need internet or an API key.
+
+The summary token estimator follows the brief: for each word, round its character length divided by four up; count every punctuation mark as one token; add four tokens per message and three per full request. The 180-token cap includes the system prompt. Trimming must preserve an early distinguishing detail and the newest correction.
+
+Optional real AI integration may use an OpenAI-compatible provider such as OpenRouter or Liara with backend-only environment variables for base URL, model ID, and API key. Real-provider smoke checks are separate from offline tests; delivery runs in mock mode without secrets.
