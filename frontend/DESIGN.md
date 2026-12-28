@@ -130,6 +130,14 @@ Use a consistent typography scale.
 
 Typography should prioritize readability and visual hierarchy.
 
+### 4.2.1 Implemented Theme Tokens
+
+The foundation implements the placeholder tokens above in `src/styles.css` as Tailwind v4 theme variables:
+
+- Colors: `--color-brand`, `--color-brand-strong`, `--color-brand-deep`, `--color-brand-darker`, `--color-brand-soft`, `--color-brand-tint`, `--color-page`, `--color-surface`, `--color-ink`, `--color-muted`, `--color-line`
+- Fonts: `IRANSansXV` (Persian UI, `--font-sans`), `Montserrat` (Latin codes/numerals, `--font-latin` / `--font-mono`) loaded from `src/assets/fonts/`
+- Shadows: `--shadow-card`, `--shadow-card-hover`, `--shadow-glow`
+
 ### 4.3 Spacing
 
 Use Tailwind's spacing scale consistently.
