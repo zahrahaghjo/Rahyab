@@ -1,20 +1,32 @@
-import { BusFront, FileText } from 'lucide-react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { BusFront, FileText, LogOut, ShieldCheck } from 'lucide-react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
 import wordmark from '../../assets/rahyab-wordmark-ink.svg';
+import { useAuth } from '../../features/auth/useAuth';
+import { Button } from '../common/Button';
 
-const navItems = [
+const passengerNavItems = [
   { to: '/trips', label: 'سفرهای من', icon: BusFront },
   { to: '/cases', label: 'پرونده‌ها', icon: FileText },
 ];
 
+const agentNavItems = [
+  { to: '/agent', label: 'پنل پشتیبانی', icon: ShieldCheck },
+];
+
 export function AppLayout() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const navItems =
+    user?.role === 'passenger' ? passengerNavItems : user ? agentNavItems : [];
+  const homePath = user?.role === 'passenger' ? '/trips' : '/agent';
+
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-20 border-b border-line/70 bg-surface/80 backdrop-blur-xl">
         <div className="mx-auto flex min-h-16 w-full max-w-5xl items-center justify-between gap-2 px-3 sm:px-4 md:px-6">
           <NavLink
-            to="/trips"
+            to={homePath}
             className="flex shrink-0 items-center gap-2 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
           >
             <img
@@ -59,6 +71,22 @@ export function AppLayout() {
               );
             })}
           </nav>
+          {user && (
+            <div className="flex items-center gap-1 border-r border-line pr-1 sm:gap-2 sm:pr-2">
+              <Button
+                variant="ghost"
+                className="px-2 sm:px-3"
+                aria-label="خروج از حساب"
+                onClick={() => {
+                  logout();
+                  navigate('/login', { replace: true });
+                }}
+              >
+                <LogOut aria-hidden="true" />
+                <span className="hidden sm:inline">خروج</span>
+              </Button>
+            </div>
+          )}
         </div>
       </header>
 

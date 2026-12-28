@@ -1,1 +1,5 @@
-/// <reference types="vite/client" />\n
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_ENABLE_MOCK_AUTH?: string;
+}
