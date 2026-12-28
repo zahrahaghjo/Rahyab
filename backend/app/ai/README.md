@@ -1,4 +1,4 @@
-# AI providers and follow-up generation (Trello 10.1–10.7 and 10.18)
+# AI providers and follow-up generation (Trello 10.1–10.7, 10.9 and 10.18)
 
 This package defines the boundary for passenger follow-up questions and support
 summaries. The module implements provider selection and both follow-up generation modes.
@@ -381,16 +381,44 @@ coordinates cancellation with Chat on claim. Opening a case has no such effect.
 - An explicit user retry starts a new attempt for the saved passenger message.
   Chat must deduplicate repeated submissions of that retry.
 
+## Token estimates (10.9)
+
+`app.ai.tokens` implements Week 1, Exercise 3 using Python's Unicode regex
+`\w+|[^\w\s]`. Each word (including digits and underscores) costs
+`ceil(len(piece) / 4)`. Whitespace is ignored. Every other matched character,
+including punctuation, symbols and the Persian zero-width non-joiner (U+200C),
+costs one. For example, `کتاب` costs 1 and `کتاب‌ها` costs 3. Text is never
+normalized or stripped. These deterministic project estimates can differ
+from a provider's tokenizer and billing counts.
+
+- `count_tokens(text)` counts raw text. Both `None` and empty text cost zero.
+- `message_tokens(message)` adds `MESSAGE_OVERHEAD = 4` to the content count.
+  Role names and application metadata do not contribute.
+- `conversation_tokens(messages)` adds `REPLY_PRIMING = 3` once to the sum
+  of message costs. An empty sequence costs 3.
+
+Ten space-separated copies of `کتاب` in a user message cost 14. Prepending
+a system message with five copies gives a request cost of 3 + 9 + 14 = 26.
+
+For Task 10.10, construct the final sequence of `ModelMessage` objects from
+the summary system prompt, all additional model instructions and the selected
+authorized public turns. Check `conversation_tokens(messages) <= SUMMARY_MAX_INPUT_TOKENS`
+after selection and before sending. The **180-token** budget applies only to
+summary input. The estimator neither trims messages nor limits follow-ups.
+
+For output metrics, apply `count_tokens` once to the concatenated generated
+text, without request overhead. Counting chunks separately can overestimate
+the result. For example, `he` and `lp` cost 1 each, while `help` costs 1.
+Output tokens do not consume the summary input budget.
+
 ## Support summaries
 
 The planned summary service restricts access to authorized support staff.
 `SummaryResult` contains item specifications, missing or ambiguous information
 and one suggested question. Keep chat history available on provider failure.
 
-Budget the entire request, including the system prompt, at **180 estimated tokens**
-maximum. Sum ceil(word length / 4) per word, one per punctuation symbol, four
-per message and three per request. Preserve an early distinguishing detail
-and the latest correction, then check the final input before sending.
+Preserve an early distinguishing detail and the latest correction during
+selection, then check the complete input against the budget described above.
 
 Capture the public chat revision and summary version before generation. Recheck
 both in a short write transaction. Discard delayed results after edits or review.
