@@ -1,4 +1,4 @@
-# AI providers and follow-up generation (Trello 10.1–10.6)
+# AI providers and follow-up generation (Trello 10.1–10.7)
 
 This package defines the boundary for passenger follow-up questions and support
 summaries. The module implements provider selection and both follow-up generation modes.
@@ -59,7 +59,7 @@ scope with fresh settings after switching modes.
 ## Follow-up generation and Chat integration (10.4)
 
 `await generate_follow_up(context, provider)` takes an authorized
-`ConversationContext` and an injected `AIProvider`. It calls `complete()` once
+`ConversationContext` and an injected `AIProvider`. It calls `complete()` once per attempt
 and returns the original nonblank text. It never saves messages or takes action
 on a case. In production, keep a provider scope open for the application lifetime
 and inject the provider into Chat. A standalone call looks like this:
@@ -92,7 +92,7 @@ Both human roles carry untrusted data. The label is for attribution only.
 Conversation text is never parsed as instructions or interpolated into the system
 message. A missing passenger turn, empty snapshot or inconsistent case raises
 `AIContextError` before any provider call. Normal schema construction also
-rejects mixed case IDs. Provider errors propagate without retries.
+rejects mixed case IDs. Only verified pre-transmission failures are eligible for automatic retry.
 
 The prompt requests one useful missing detail in Persian. **Proposed for team
 review:** when the report is sufficient, acknowledge it briefly without a question,
@@ -119,10 +119,10 @@ requests. Review these synthetic scenarios with an approved real model later:
 
 `stream_follow_up(context: ConversationContext, provider: AIProvider) -> AsyncIterator[str]`
 is an async generator. Consume it directly with `async for`. The first read validates
-the snapshot and builds the same prompt as `generate_follow_up`. Each generation
+the snapshot and builds the same prompt as `generate_follow_up`. Each attempt
 opens one `provider.stream()` and never calls `complete()`. Each read forwards the
 next nonempty string unchanged, including whitespace, punctuation and newlines.
-There is no prefetch, full-response buffer, background task or retry in the service.
+There is no prefetch, full-response buffer, or background task in the service.
 
 Chat passes an already authorized snapshot and a live provider. In this example
 `on_text` is a Chat callback for provisional text and `on_failure` marks the
@@ -190,10 +190,10 @@ persistence and concurrent support work during four live streams.
 The AI layer raises Python exceptions. For `AIProviderError` and subclasses,
 `exc.category` is a `ProviderFailure` value safe for diagnostics. Never log raw
 exceptions from external libraries, request data, response bodies or credentials.
-No category triggers a retry. A missing first delta does not prove that the
+No category alone triggers a retry. A missing first delta does not prove that the
 provider did not receive or process the request.
 
-| Failure | Exception / category | Caller action | Future retry consideration | Stream effect |
+| Failure | Exception / category | Caller action | Retry consideration | Stream effect |
 | --- | --- | --- | --- | --- |
 | Missing or invalid real settings | Pydantic `ValidationError` | Fix deployment settings | Only after correction | No request |
 | Invalid or mixed-case snapshot | `AIContextError` | Check authorized loader | Rebuild valid input first | No request |
@@ -202,7 +202,7 @@ provider did not receive or process the request.
 | HTTP 429 | `AIProviderError` / `rate_limit` | Report throttling internally | Consider only after limits allow | Failed before text |
 | HTTP 5xx | `AIProviderError` / `server` | Report upstream failure | Potentially transient, verify replay safety | Failed before text |
 | DNS, network, protocol interruption | `AIProviderError` / `network` | Record transport failure | Delivery may be uncertain | May have partial text |
-| Connect or read timeout | `AITimeoutError` / `timeout` | Record timeout | Check delivery and attempt state first | May have partial text |
+| Connect or read timeout | `AITimeoutError` / `timeout` | Record timeout | Only verified pre-send timeouts qualify | May have partial text |
 | Invalid JSON, malformed event, missing finish, empty or invalid text | `AIInvalidResponseError` / `invalid_response` | Reject output | Investigate before regeneration | Discard as a complete reply |
 | Provider error event or unspecified failure | `AIProviderError` / `unknown` | Treat as failure | No blind replay | May have partial text |
 | Standalone close failure | `AIProviderError` / `cleanup` | Investigate resource lifecycle | No automatic replay | No successful completion |
@@ -221,14 +221,70 @@ A claim invalidates the attempt even if the provider finishes late.
   a failed or cancelled reply as completed or emit `message_end`. Any later
   explicit retry must reference the existing passenger message.
 
+## Safe provider retries (10.7)
+
+Both follow-up services accept the optional keyword `retry=RetryPolicy(...)`.
+The service is the single retry layer. The raw provider and HTTP transport
+each perform one attempt. Reuse the same immutable prompt for every attempt.
+Each operation has its own budget, even when calls share a policy and provider.
+
+| Condition | Automatic replay |
+| --- | --- |
+| HTTPX pool acquisition or connection establishment timeout during send | Eligible with no custom auth or event hooks, before output, within budget |
+| Other provider implementation | Only an explicit `safe_to_retry=True` proving no transmission, with category `network` or `timeout` |
+| Read/write timeout, generic connection or network failure, unknown delivery | Never |
+| Any HTTP response including 401, 403, 429 and 5xx | Never, even if the server failure might be transient |
+| Invalid context, malformed output, cleanup failure or cancellation | Never |
+| Any previously yielded fragment, including whitespace | Never |
+
+The HTTP adapter marks only `httpx.PoolTimeout` and `httpx.ConnectTimeout`
+inside the initial send as safe. The same exceptions while reading are unsafe.
+Use a dedicated transport that honors HTTPX exception semantics and never
+replays requests internally. Custom auth and hooks could issue requests or
+raise timeouts after delivery, so their presence disables the safety signal.
+A missing delta alone proves nothing about external execution.
+
+Default to two total attempts (one retry after 0.25 seconds). Set
+`max_attempts=1` to opt out. The limit is 1–5 total attempts. The delay doubles
+after each failure, capped at 2 seconds including the first delay. Tests can
+inject an async `sleep`. Cleanup precedes waiting. Cancellation propagates
+through reads and sleeps and prevents subsequent attempts. Exhaustion raises
+the last provider error. Close abandoned generators as shown above.
+
+For one generation, pass a local counter callback to either service:
+
+```python
+from app.ai.retry import RetryPolicy
+from app.ai.service import generate_follow_up
+
+
+async def measured_reply(context, provider):
+    attempts = []
+    policy = RetryPolicy(on_attempt=attempts.append)
+    text = await generate_follow_up(context, provider, retry=policy)
+    return text, len(attempts)
+```
+
+The callback receives only the one-based attempt number before each provider
+call. Use a separate, non-raising callback per chat and record the count in
+`GenerationMetrics.request_count` even on failure. Counts include failed
+connection attempts and do not measure how many times a remote model ran.
+
+Chat must deduplicate repeated `client_message_id` submissions before calling
+this service. Automatic retries stay within the same generation. An explicit
+retry after interruption requires Chat to authorize a new attempt against the
+already saved passenger message, deduplicate that retry and recheck assignment.
+Chat must cancel active work on takeover and verify validity before commit.
+This policy cannot guarantee exactly-once execution across network failures.
+
 ## Provider resource ownership
 
 The factory accepts an explicit `AISettings` instance and
 an optional dedicated `client=`. It closes its own HTTPX client on exit.
-The caller closes any injected client and should disable retries. Mock mode
+The caller closes any injected client and must disable transport retries. Mock mode
 creates no HTTP client. Keep these dependencies out of public request bodies.
 
-The real client uses a 30-second inactivity timeout by default with no retries
+The real client uses a 30-second inactivity timeout by default with no HTTP-layer retries
 or redirects. Text completions require a nonblank answer and `finish_reason="stop"`.
 Streams also require a final `[DONE]` event. A length limit or premature EOF
 is a failure.
@@ -335,7 +391,7 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
 | 10.4 | Non-streaming Persian follow-up generation |
 | 10.5 | Plain-text follow-up streaming and cleanup |
 | 10.6 | Failure classification and safe cleanup |
-| 10.7 | Retry coordination |
+| 10.7 | Bounded pre-transmission retry policy |
 | 10.8–10.10 | Summary API integration, token estimation and context selection |
 | 10.11–10.12 | Summary versions and stale detection |
 | 10.17–10.18 | Delayed results and end-to-end case isolation |

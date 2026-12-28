@@ -1,7 +1,7 @@
 """Transport-independent interface for real and offline text generation."""
 
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from typing import Protocol, TypeVar
 
 from app.ai.exceptions import AIProviderError, ProviderFailure
@@ -41,9 +41,13 @@ async def closing_resource(resource: _T) -> AsyncIterator[_T]:
         return
     try:
         yield resource
-    except BaseException:
-        with suppress(Exception):
+    except BaseException as original:
+        try:
             await close()
+        except Exception:
+            # Keep the primary failure, but never replay after unsuccessful cleanup.
+            if isinstance(original, AIProviderError):
+                original.safe_to_retry = False
         raise
     try:
         await close()

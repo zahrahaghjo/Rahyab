@@ -121,7 +121,15 @@ class OpenAIProvider:
         )
         async with manager as client:
             request = client.build_request("POST", url, json=body, headers=headers)
-            response = await client.send(request, stream=True, follow_redirects=False)
+            try:
+                response = await client.send(request, stream=True, follow_redirects=False)
+            except (httpx.PoolTimeout, httpx.ConnectTimeout):
+                # Leave the handler before raising to discard sensitive exception chains.
+                response = None
+            if response is None:
+                # Auth flows or hooks may raise these timeouts after transmission.
+                safe = client.auth is None and not any(client.event_hooks.values())
+                raise AITimeoutError(safe_to_retry=safe)
             async with closing_resource(response):
                 if not response.is_success:
                     raise _status_error(response.status_code)

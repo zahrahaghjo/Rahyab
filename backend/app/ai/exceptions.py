@@ -28,8 +28,11 @@ class AIProviderError(AIError):
     message = "The AI provider request failed."
     category = ProviderFailure.UNKNOWN
 
-    def __init__(self, *, category: ProviderFailure | None = None) -> None:
+    def __init__(
+        self, *, category: ProviderFailure | None = None, safe_to_retry: bool = False
+    ) -> None:
         super().__init__()
+        self.safe_to_retry = safe_to_retry
         if category is not None:
             self.category = category
 
