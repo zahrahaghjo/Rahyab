@@ -8,3 +8,16 @@ from app.models.message import Message
 from app.models.reservation import Reservation
 from app.models.case_history import CaseHistory
 from app.models.case_summary import CaseSummary
+
+__all__ = [
+    "User",
+    "Vehicle",
+    "Trip",
+    "Case",
+    "FoundItem",
+    "FoundReport",
+    "Message",
+    "Reservation",
+    "CaseHistory",
+    "CaseSummary",
+]

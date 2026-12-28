@@ -33,18 +33,12 @@ def build_error_response(
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
 
-    error_detail = ErrorDetail(
-        code=code,
-        message=message,
-        details=details
-    )
+    error_detail = ErrorDetail(code=code, message=message, details=details)
 
     error_response = ErrorResponse(error=error_detail)
 
     return JSONResponse(
-        status_code=status_code,
-        content=error_response.model_dump(mode="json"),
-        headers=headers
+        status_code=status_code, content=error_response.model_dump(mode="json"), headers=headers
     )
 
 
@@ -65,10 +59,7 @@ async def http_exception_handler(
     exc: StarletteHTTPException,
 ) -> JSONResponse:
 
-    error_code = HTTP_ERROR_CODES.get(
-        exc.status_code,
-        "HTTP_ERROR"
-    )
+    error_code = HTTP_ERROR_CODES.get(exc.status_code, "HTTP_ERROR")
 
     return build_error_response(
         status_code=exc.status_code,
@@ -84,12 +75,7 @@ async def validation_exception_handler(
 ) -> JSONResponse:
 
     errors = [
-        {
-            "loc": error["loc"],
-            "msg": error["msg"],
-            "type": error["type"]
-        }
-        for error in exc.errors()
+        {"loc": error["loc"], "msg": error["msg"], "type": error["type"]} for error in exc.errors()
     ]
 
     return build_error_response(
@@ -105,11 +91,7 @@ async def unexpected_exception_handler(
     exc: Exception,
 ) -> JSONResponse:
 
-    logger.exception(
-        "Unhandled exception during %s request",
-        request.method,
-        exc_info=exc
-    )
+    logger.exception("Unhandled exception during %s request", request.method, exc_info=exc)
 
     return build_error_response(
         status_code=500,

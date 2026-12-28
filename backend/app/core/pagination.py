@@ -9,7 +9,6 @@ T = TypeVar("T")
 
 
 class PaginationParams(BaseModel):
-
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=10, ge=1, le=100)
 
@@ -31,9 +30,7 @@ async def paginate(
     params: PaginationParams,
 ) -> PaginatedResponse[T]:
 
-    count_query = select(func.count()).select_from(
-        query.order_by(None).subquery()
-    )
+    count_query = select(func.count()).select_from(query.order_by(None).subquery())
 
     total = await session.scalar(count_query)
 
@@ -41,9 +38,4 @@ async def paginate(
     result = await session.scalars(paginated_query)
     items = list(result.all())
 
-    return PaginatedResponse(
-        items=items,
-        total=total,
-        page=params.page,
-        page_size=params.page_size
-    )
+    return PaginatedResponse(items=items, total=total, page=params.page, page_size=params.page_size)

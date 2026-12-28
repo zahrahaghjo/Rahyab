@@ -86,6 +86,24 @@ Available URLs:
 - API health: http://localhost:8000/api/v1/health
 - FastAPI Swagger UI: http://localhost:8000/docs
 
+## Backend development checks
+
+Install backend development tools from the repository root:
+
+```bash
+pip install -r backend/requirements-dev.txt
+```
+
+Run Python linting, formatting checks, and the current offline tests from the repository root:
+
+```bash
+ruff check backend tests
+ruff format --check backend/app/core tests
+pytest
+```
+
+Pytest discovers tests under `tests/`; `pyproject.toml` configures the backend import path and asyncio mode. Tests for database-dependent behavior must use the configured test database and must not point at a developer's data.
+
 ## Migrations and seed data
 
 The starter migration creates the current schema. Apply migrations from `backend/` with:
