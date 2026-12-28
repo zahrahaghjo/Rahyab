@@ -1,6 +1,6 @@
 # API contract baseline
 
-This document is the team target contract, not a claim that these endpoints are implemented. The current backend router exposes health checks only. Before building business endpoints, agree any proposed changes and keep schemas, models, and this document aligned.
+This document describes the team target. The passenger chat branch implements health checks and the three passenger routes described below. Other groups remain targets until verified.
 
 ## Conventions
 
@@ -54,6 +54,43 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 Logout must invalidate the current session/token according to the agreed JWT strategy. If access tokens are stateless, document the revocation/expiry behavior instead of exposing a logout endpoint that only appears to revoke a token.
 
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
+
+## Passenger chat integration
+
+The following details are branch proposals for team review. All paths use the
+base prefix above. Apply Alembic revision `348cbd27df02` before using chat.
+Until shared authentication is available, set a private backend `JWT_SECRET`.
+Use an HS256 bearer token with an existing passenger UUID in `sub` and a future
+`exp`. The built-in development secret is rejected. No token minting route is added.
+
+Open `/cases/<case-uuid>` on the frontend and enter the token without the Bearer
+prefix. It stays in component memory. Sample IDs such as `case-1` still use mock
+pages. Use an existing unassigned `ai_handling` case owned by the passenger.
+The shared AI module selects the provider and supplies offline mock mode.
+If the module is missing, the question stays saved and the attempt fails
+with an SSE `AI_PROVIDER_ERROR`. Retry after the AI module is available.
+
+- GET `/cases/{case_id}/messages` returns the public, newest-first paginated
+  history (page starts at 1, page_size 1–100, default 10). Each item contains
+  `id`, `role`, `created_at`, `content`, nullable `client_message_id`,
+  `stream_status` and `can_retry`. Internal notes are excluded.
+- POST `/cases/{case_id}/chat/stream` with
+  `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
+  Reuse the UUID for a transport retry. A fresh UUID creates another question.
+  A duplicate replays the original response or reports its incomplete status
+  without invoking generation. Stop with AbortController, then refresh history.
+- POST `/cases/{case_id}/chat/retry` with `{"message_id":"<assistant UUID>"}`
+  for an interrupted reply with `can_retry=true`. No question is inserted.
+  Concurrent retries of the same reply resolve to one attempt. To retry a later
+  failure, use that later response ID.
+
+Before streaming, errors use the JSON envelope. Expect 401 for invalid credentials,
+403 for another role, 404 for inaccessible cases or missing attempts, 422 for
+invalid input and 503 for missing auth configuration. Conflicts return 409
+(`CLIENT_MESSAGE_ID_CONFLICT`, `CASE_CLOSED`, `AI_UNAVAILABLE`, `STREAM_ACTIVE`,
+`NOT_RETRYABLE`, `MESSAGE_ALREADY_SAVED` or `QUESTION_UNAVAILABLE`).
+After the stream starts, an error event or EOF without message_end is incomplete.
+Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCELLED.
 
 ## SSE contract
 
