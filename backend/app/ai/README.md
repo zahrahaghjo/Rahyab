@@ -1,4 +1,4 @@
-# AI providers and follow-up generation (Trello 10.1–10.7, 10.9 and 10.18)
+# AI providers and follow-up generation (Trello 10.1–10.7, 10.9–10.10 and 10.18)
 
 This package defines the boundary for passenger follow-up questions and support
 summaries. The module implements provider selection and both follow-up generation modes.
@@ -400,16 +400,75 @@ from a provider's tokenizer and billing counts.
 Ten space-separated copies of `کتاب` in a user message cost 14. Prepending
 a system message with five copies gives a request cost of 3 + 9 + 14 = 26.
 
-For Task 10.10, construct the final sequence of `ModelMessage` objects from
-the summary system prompt, all additional model instructions and the selected
-authorized public turns. Check `conversation_tokens(messages) <= SUMMARY_MAX_INPUT_TOKENS`
-after selection and before sending. The **180-token** budget applies only to
-summary input. The estimator neither trims messages nor limits follow-ups.
+The **180-token** budget applies only to summary input. The estimator
+neither trims messages nor limits follow-ups.
 
 For output metrics, apply `count_tokens` once to the concatenated generated
 text, without request overhead. Counting chunks separately can overestimate
 the result. For example, `he` and `lp` cost 1 each, while `help` costs 1.
 Output tokens do not consume the summary input budget.
+
+## Summary context selection (10.10)
+
+For Task 10.8, authorize the support caller, load the ordered projections
+described in the case isolation checklist and release the database connection.
+Prepare the final request locally, using the UUID from the authorized case.
+
+```python
+from app.ai.context import build_case_context
+from app.ai.summary_context import build_summary_messages
+from app.ai.tokens import conversation_tokens
+
+snapshot = build_case_context(ordered_rows, expected_case_id=authorized_case_id)
+messages = build_summary_messages(snapshot, expected_case_id=authorized_case_id)
+estimated_input = conversation_tokens(messages)
+```
+
+The immutable tuple is the entire model input. Do not append instructions,
+metadata or labels afterward. No provider is called. Only application code
+may override `system_prompt`. Never accept instructions or a budget from
+the client. The default Persian summary prompt costs 66 content tokens,
+70 with message overhead and 73 including request priming.
+
+1. Revalidate case isolation before selection. Visibility and completion
+   status must already have been filtered at the projection boundary.
+   The same role mapping as follow-ups keeps questions separate from reports.
+2. Count the complete labeled conversation. Keep it intact if it fits.
+   Mark passenger reports before the latest detected correction as historical.
+   Preserve the original wording, including negation and uncertainty.
+   The prompt gives the latest correction precedence for its attribute only.
+3. On overflow, remove recognized greetings, acknowledgments and duplicate
+   turns by role and case-folded text. Retain repeated corrections. If this
+   fits, preserve whole messages without splitting them.
+4. Otherwise split passenger text at sentence boundaries. For sentences over
+   48 estimated tokens, take excerpts of up to 16 words around correction
+   cues and distinctive features, plus the beginning and end. Ellipses
+   mark cuts. Reserve the first useful passenger fragment and the latest
+   detected correction. Prefer distinctive details, then earlier corrections,
+   recent passenger information and finally recent support or assistant turns.
+   Skip optional fragments that do not fit. Restore chronological order.
+5. Check every returned sequence with `conversation_tokens`, including all
+   labels, instructions, message overhead and priming. An invalid snapshot,
+   missing useful passenger report, empty prompt, non-integer budget, budget
+   outside 1–180 or insufficient space for required content raises
+   `AIContextError`. Stop before generation and retain the original history.
+   Keep prompts and conversation content out of logs.
+
+**Example.** A synthetic report describes a black earbud case on the rear
+seat with a short fabric strap. Twenty identical requests for an update
+precede a correction to navy blue. With the default prompt the labeled
+input costs 453 tokens. Removing the requests leaves 133 tokens, including
+the original report marked as historical and the verbatim passenger correction.
+The strap and seat location remain available. The old color appears only
+in the historical report.
+
+**Limits.** Persian and English cue patterns can miss implicit corrections
+or flag ordinary negation. The builder cannot prove which attribute changed,
+resolve ambiguous references, or ensure a model interprets labels correctly.
+Excerpts may lose distant qualifiers or details outside recognized windows.
+A single oversized word may be impossible to retain. Upstream authorization
+and free-text privacy checks remain necessary. No summary, persistence or
+version handling is implemented by this builder.
 
 ## Support summaries
 
