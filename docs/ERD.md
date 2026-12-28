@@ -10,6 +10,9 @@ erDiagram
     TRIP ||--o{ CASE : concerns
     USER o|--o{ CASE : assigned_agent
     CASE ||--o{ MESSAGE : contains
+    MESSAGE ||--o| CHAT_ATTEMPT : reply
+    MESSAGE ||--o| CHAT_ATTEMPT : source
+    MESSAGE ||--o{ CHAT_ATTEMPT : question
     USER o|--o{ MESSAGE : sends
     CASE ||--o{ CASE_HISTORY : records
     CASE ||--o{ CASE_SUMMARY : summarizes
@@ -49,7 +52,7 @@ erDiagram
 1. Add a case tracking code if support search must use a public case code; no such field currently exists.
 2. Add a monotonic general case `revision`; existing `assignment_version` covers assignment changes only.
 3. Define canonical physical-item resolution for merged reports, with cycle prevention and alias lookup.
-4. Persist AI generation attempts/idempotency separately from the passenger message so one message cannot trigger duplicate generation after retries.
+4. Chat branch revision `348cbd27df02` adds `chat_attempts`. Its primary key references the assistant reply. The unique source references the passenger question for initial generation, or the interrupted assistant reply for a retry. Each attempt retains the original question and assignment version. The reply row owns stream status. Review this forward migration with the lead before shared deployment.
 5. Define retention/uniqueness for idempotency keys on reservation, cancellation, handover, and merge operations.
 6. Decide whether a case may retain historical reservations after cancellation; the current schema allows this and restricts only active rows.
 

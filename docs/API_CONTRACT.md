@@ -82,6 +82,47 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 
+## Passenger chat integration
+
+Apply Alembic revision `348cbd27df02`. All three routes use the Auth and trips
+cookie flow above. Log in using `POST /auth/login` with a passenger account.
+Use `credentials: "include"` on login, history, stream and retry. Both POST
+routes require an allowed Origin. The server reads the passenger ID from the
+authenticated user. A case outside that passenger's scope returns 404.
+
+AI integration targets the shared `app.ai` service with
+`stream_follow_up(context, provider, expected_case_id=case_id)` using the
+authorized case. Without that module, history remains available and an accepted
+question is preserved with a failed attempt and an SSE `AI_PROVIDER_ERROR`.
+Retry once the service is available.
+
+- GET `/cases/{case_id}/messages` returns the public, newest-first paginated
+  history (page starts at 1, page_size 1–100, default 10). Each item contains
+  `id`, `role`, `created_at`, `content`, nullable `client_message_id`,
+  `stream_status` and `can_retry`. Internal notes are excluded.
+- POST `/cases/{case_id}/chat/stream` with
+  `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
+  Reuse the UUID for a transport retry. A fresh UUID creates another question.
+  A duplicate replays the original response or reports its incomplete status
+  without invoking generation. Stop with AbortController, then refresh history.
+- POST `/cases/{case_id}/chat/retry` with `{"message_id":"<assistant UUID>"}`
+  for an interrupted reply with `can_retry=true`. No question is inserted.
+  Concurrent retries of the same reply resolve to one attempt. To retry a later
+  failure, use that later response ID.
+
+Before streaming, errors use the JSON envelope. Expect 401 for a missing, invalid
+or expired cookie, 403 for a non-passenger or disallowed/missing POST Origin
+(`CSRF_VALIDATION_FAILED`), 404 for inaccessible cases or missing attempts,
+and 422 for invalid input. Origin validation precedes cookie validation.
+Conflicts return 409
+(`CLIENT_MESSAGE_ID_CONFLICT`, `CASE_CLOSED`, `AI_UNAVAILABLE`, `STREAM_ACTIVE`,
+`NOT_RETRYABLE`, `MESSAGE_ALREADY_SAVED` or `QUESTION_UNAVAILABLE`).
+After the stream starts, an error event or EOF without message_end is incomplete.
+If an agent claims the case, the stream emits an error with code `STREAM_CANCELLED`
+even before the first text delta. The assistant reply stays cancelled. An empty
+provider response while AI still owns the case yields `AI_PROVIDER_ERROR`.
+Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCELLED.
+
 ## SSE contract
 
 `POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
