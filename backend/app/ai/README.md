@@ -1,8 +1,8 @@
-# AI service contracts (Trello 10.1)
+# AI service contracts and client (Trello 10.1–10.2)
 
 This package defines the boundary for passenger follow-up questions and support
-summaries. Only the Pydantic schemas, provider protocol and exception hierarchy
-are implemented. The diagram and workflows below describe planned integration.
+summaries. The schemas, provider protocol, exception hierarchy and OpenAI-compatible
+client are implemented. The diagram shows planned integration with other modules.
 
 ```mermaid
 flowchart LR
@@ -15,6 +15,32 @@ flowchart LR
     Provider --> Real[OpenAI-compatible client]
     Provider --> Offline[Deterministic offline provider]
 ```
+
+## Using the client (10.2)
+
+Pass a trusted OpenRouter or Liara API base URL including its version and any
+project path, without `/chat/completions`. Supply the key separately. Only pass
+authorized `ModelMessage` values. Configuration and selection remain pending.
+
+```python
+from contextlib import aclosing
+from app.ai.openai_provider import OpenAIProvider
+
+provider = OpenAIProvider(base_url=base_url, api_key=api_key, model=model)
+# Choose one operation per request.
+text = await provider.complete(messages)
+
+# Streaming alternative
+async with aclosing(provider.stream(messages)) as chunks:
+    async for fragment in chunks:
+        await consume(fragment)
+```
+
+By default each call closes its own HTTPX client (30-second inactivity timeout,
+no retries or redirects). For pooling, inject a dedicated `client=` with retries
+disabled and close it in the caller. Use `aclosing` when leaving iteration early.
+Text completions require a nonblank answer and `finish_reason="stop"`. Streams
+also require a final `[DONE]` event. A length limit or premature EOF is a failure.
 
 ## Input boundary
 
@@ -97,7 +123,8 @@ request count, estimated input/output tokens and status with `GenerationMetrics`
 | Tasks | Scope |
 | --- | --- |
 | 10.1 | Internal contracts and this design |
-| 10.2–10.3 | Async client, offline provider and configuration |
+| 10.2 | Async Chat Completions client and offline transport tests |
+| 10.3 | Application configuration and provider selection |
 | 10.4–10.7 | Follow-up questions, streaming, errors and retry coordination |
 | 10.8–10.10 | Summary API integration, token estimation and context selection |
 | 10.11–10.12 | Summary versions and stale detection |
