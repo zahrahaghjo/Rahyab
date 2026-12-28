@@ -24,10 +24,13 @@ async def check_database():
                 "vehicles",
                 "trips",
                 "cases",
+                "found_items",
                 "found_reports",
                 "messages",
                 "reservations",
                 "case_history",
+                "case_summaries",
+                "alembic_version",
             }
 
             print("Tables found:")
@@ -39,12 +42,13 @@ async def check_database():
             missing = expected_tables - set(tables)
 
             if not missing:
-                print("SUCCESS: All 8 project tables exist.")
+                print("SUCCESS: All expected tables exist.")
             else:
-                print("MISSING TABLES:", sorted(missing))
+                raise RuntimeError(f"MISSING TABLES: {sorted(missing)}")
 
     except Exception as error:
         print("Database check failed:", error)
+        raise
 
     finally:
         await engine.dispose()
