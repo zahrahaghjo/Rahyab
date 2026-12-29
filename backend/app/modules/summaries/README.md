@@ -1,4 +1,4 @@
-# Support summaries — 10.8 B.1/B.2, 10.11 and 10.12
+# Support summaries — 10.8 B.1/B.2, 10.11, 10.12 and 10.17
 
 This module generates, reads, edits and reviews a case summary and checks its source.
 All policies and HTTP shapes below are provisional. The GET route is a proposed
@@ -231,23 +231,19 @@ Failures roll back. Never mix unrelated work into this request session.
 The shared conditional update handles edit/edit, edit/review and review/review
 races. Only one state change can consume the same version. No provider runs.
 
-Example browser integration with an allowed browser Origin
+Proposed RTK Query mutation calls from an authorized support form, with
+separate user actions for editing and reviewing. The hooks are pending
+frontend integration.
 
-```js
-const url = `/api/v1/cases/${caseId}/summary`;
-async function save(summary, changes, review = false) {
-  const response = await fetch(url + (review ? "/review" : ""), {
-    method: review ? "POST" : "PATCH",
-    credentials: "include",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({...changes, expected_version: summary.version})
-  });
-  const result = await response.json();
-  if (!response.ok) throw result.error;
-  return result;
-}
-const edited = await save(current, {item_specifications: description});
-const approved = await save(edited, {decision: "approved"});
+```ts
+const edited = await editSummary({
+  caseId, body: {expected_version: current.version, item_specifications: description}
+}).unwrap();
+
+// After the agent has checked the returned draft and chosen approval.
+const approved = await reviewSummary({
+  caseId, body: {expected_version: edited.version, decision: "approved"}
+}).unwrap();
 ```
 
 Keep unsaved text on conflicts. Refresh with GET before reconciling changes.
@@ -337,7 +333,7 @@ There are no listeners, workers or Chat changes in this module.
   frontend. Preserve the prior text, edits, decisions and source identity in
   history before superseding a version. Capture summary ID, version, source
   and assignment before generation and recheck all after the provider returns
-  (future 10.17). Never reset versions or silently replace a row. There is no
+  using the guard below. Never reset versions or silently replace a row. There is no
   immutable history, unique per-case constraint or durable generation key.
   Concurrent initial requests can both call AI.
 - Confirm assigned-only access and case state with member 2, review policy,
@@ -345,9 +341,114 @@ There are no listeners, workers or Chat changes in this module.
   and draft recovery with member 6. Coordinate the shared contract and router
   registration above before production use.
 
+## Delayed responses (10.17)
+
+### First successful persistence wins
+
+The existing generation endpoint creates only the first summary. The
+snapshot and insertion stages above already reject an existing row before
+provider selection and again before insertion. There is no request ordering
+column. Concurrent calls may both reach the provider. A later request can
+finish first. The first successful insert wins regardless of start order.
+
+| Time | Operation | Durable state |
+| --- | --- | --- |
+| 1 | A reads an authorized case without a summary, releases its transaction and waits for AI | Absent |
+| 2 | B starts, finishes and commits | Draft v1 |
+| 3 | Agent edits the description and question with expected version 1 | Edited draft v2 |
+| 4 | Agent approves version 2 | Approved v3 with reviewer and UTC timestamp |
+| 5 | A finally returns and finds B's row under the case lock | 409 SUMMARY_ALREADY_EXISTS, approved v3 unchanged |
+
+The same rule applies to rejected and stale rows. No conflict invokes AI
+again, deletes a row or promotes a draft. The summary version increments
+only through the existing conditional mutation paths.
+
+### Revalidation and cancellation
+
+- Keep case ID, authenticated agent ID, assignment version, the expected
+  absence of a summary and the full ordered source in request-local memory.
+  The source contains ordered message IDs and the validated case, role and
+  text of every eligible turn. Eligibility changes alter membership.
+  Only selected public text with role labels and the prompt reach AI.
+  Trimming to 180 tokens does not truncate the comparison.
+- End Auth's transaction before the provider scope. Use the existing
+  bounded retry policy for verified safe network and timeout failures.
+  The parser rejects malformed results. Provider failures produce the
+  existing safe 503 errors before any write. Cancellation propagates through
+  provider cleanup and retry backoff. A pending asyncio cancellation after
+  cleanup also discards a result returned by a provider that swallowed
+  CancelledError. A browser abort need not cancel server execution.
+  Cancellation racing a commit can leave a committed result. Reload with GET.
+- Call `service.revalidate_generation` first inside the fresh write
+  transaction. PostgreSQL uses the existing case FOR UPDATE lock and shared
+  user and message locks. The offline SQLite driver ignores FOR UPDATE, so
+  BEGIN IMMEDIATE reserves its single writer before the final reads. This
+  short reservation serializes even unrelated SQLite writes. It ends on
+  commit or rollback and never spans the provider call.
+- Recheck case assignment, agent role, case state and assignment version
+  before inspecting summaries. Final assignment loss or a changed assignment
+  version yields SUMMARY_ACCESS_CHANGED, role loss yields FORBIDDEN and a
+  disallowed case state yields SUMMARY_CASE_STATE. Cases must increment
+  assignment_version on **every** handoff, including a return to the same
+  agent. The current Cases API covers passenger creation and reads only.
+- An existing summary takes precedence over source changes for initial
+  creation. Otherwise compare the entire source with a fresh query.
+  SUMMARY_SOURCE_CHANGED covers changed text, order, replacement IDs,
+  additions and removals, including turns omitted from the prompt.
+  Internal notes and other cases are irrelevant. Invalid source context
+  yields SUMMARY_CONTEXT_UNAVAILABLE. Changes reversed between reads are
+  invisible without a dedicated revision. The count-based flag used after
+  persistence still has the limitations described in 10.12.
+- For future revisions supply the original SummaryResponse as
+  `expected_summary`. Its ID, version and status are required. The guard
+  refreshes cached rows, checks identity (SUMMARY_NOT_FOUND) and rejects
+  version or status drift (SUMMARY_VERSION_CONFLICT). It grants no right
+  to regenerate. The future writer must preserve history, enforce the
+  authorized lifecycle and atomically compare the original case, ID,
+  version and status in its write within the same transaction. Initial
+  generation always passes None, which requires absence.
+
+### Integration handoff
+
+**Frontend (member 6).** Follow `frontend/src/api/baseApi.ts` and
+`casesApi.ts` with injected RTK Query endpoints and cookie credentials.
+Use a separate support summary type. The current passenger CaseSummary
+describes a case list entry. Keep the saved snapshot separate from the
+editable buffer, keyed by account, case and summary ID. Capture the base
+version, local edit counter and request ID on dispatch. Ignore results
+from an obsolete account, case, request or older version. A fresh request
+can change is_stale without changing the version. Never replace a dirty
+form after a later keystroke. The server cannot see unsaved browser edits.
+On 409 keep the buffer and fetch current state separately. Reconcile
+SUMMARY_VERSION_CONFLICT or SUMMARY_ALREADY_EXISTS with the agent.
+SUMMARY_STALE or SUMMARY_SOURCE_CHANGED requires reviewing the changed
+conversation. Disable writes on stale or finalized rows. On loss of access
+stop requests and hide protected data. Verify out-of-order reads and
+mutations with two browsers before release.
+
+**Chat and Cases (members 3 and 2).** In `chat/attempts.py`, prepare
+checks AI ownership before a new attempt and may replay an existing attempt.
+`chat/response.py` checks assignment before yielding deltas and polls
+during slow reads. Finish locks the case and reply, checks assignment
+version, and leaves settled rows alone. Polling permits a retry attempt
+or an already buffered delta to race a takeover. Coordinate immediate
+cancellation on claim, recheck ownership before provider retries, and
+verify late callbacks and replay ordering against the reply ID. The SSE
+client should discard deltas for a superseded stream and refetch terminal
+state. Use the same case lock for changes to message eligibility and wire
+the stale hooks above. No Chat, Cases or frontend changes ship here.
+
+**PostgreSQL verification.** The protocol assumes READ COMMITTED and
+cooperating writers. Run the simultaneous insert and delayed edit tests
+on an isolated database. The latter uses FOR UPDATE NOWAIT during the
+provider wait to verify release of the snapshot locks. Check the sole
+committed row after the late response. SQLite cannot establish those
+PostgreSQL guarantees. Coordinate a current-row uniqueness rule with the
+lead before supporting writers outside this protocol.
+
 ## Verification
 
-Run `pytest backend/tests/test_summaries.py backend/tests/test_summary_versions.py backend/tests/test_summary_review.py backend/tests/test_summaries_postgres.py tests/backend/ai`
+Run `pytest backend/tests/test_summary_delayed.py backend/tests/test_summaries.py backend/tests/test_summary_versions.py backend/tests/test_summary_review.py backend/tests/test_summaries_postgres.py tests/backend/ai`
 in mock mode. The review module includes TestStaleDetection. File-backed
 SQLite uses independent sessions and controlled interleavings. PostgreSQL
 variants require an isolated disposable asyncpg TEST_DATABASE_URL and use

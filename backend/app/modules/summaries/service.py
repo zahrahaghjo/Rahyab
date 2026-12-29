@@ -1,11 +1,12 @@
 """Authorize summary reads, generation and version-checked draft changes."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,23 +88,62 @@ async def _generate(context: ConversationContext, case_id: UUID) -> SummaryResul
     raise AppException(503, code, "Summary generation unavailable")
 
 
+async def revalidate_generation(
+    session: AsyncSession,
+    case_id: UUID,
+    agent_id: UUID,
+    *,
+    assignment_version: int,
+    source: tuple[tuple[UUID, ...], ConversationContext],
+    expected_summary: SummaryResponse | None,
+) -> None:
+    """Check the original snapshot in a fresh transaction held through the write.
+
+    None requires absence. A future revision must supply the original summary
+    and still use its ID, version and status in the conditional write.
+    """
+    # SQLite ignores FOR UPDATE. Reserve its writer before the first final read.
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(text("BEGIN IMMEDIATE"))
+    current_version = await _authorize(session, case_id, agent_id, final=True)
+    if assignment_version != current_version:
+        raise AppException(409, "SUMMARY_ACCESS_CHANGED", "Case access changed")
+    if expected_summary is None:
+        await repository.ensure_absent(session, case_id)
+    else:
+        current = await _current_version(
+            session, case_id, expected_summary.version, expected_summary.id
+        )
+        if current.status != expected_summary.status:
+            raise repository.version_conflict()
+    if await repository.source(session, case_id) != source:
+        raise AppException(409, "SUMMARY_SOURCE_CHANGED", "Conversation changed")
+
+
 async def create_summary(session: AsyncSession, case_id: UUID, agent_id: UUID) -> SummaryResponse:
     try:
         async with _transaction(session):
-            version = await _authorize(session, case_id, agent_id)
+            assignment_version = await _authorize(session, case_id, agent_id)
             await repository.ensure_absent(session, case_id)
-            ids, context = await repository.source(session, case_id)
+            source = await repository.source(session, case_id)
+            _, context = source
 
         result = await _generate(context, case_id)
 
-        async with _transaction(session, write=True):
-            current_version = await _authorize(session, case_id, agent_id, final=True)
-            if version != current_version:
-                raise AppException(409, "SUMMARY_ACCESS_CHANGED", "Case access changed")
-            await repository.ensure_absent(session, case_id)
-            if await repository.source(session, case_id) != (ids, context):
-                raise AppException(409, "SUMMARY_SOURCE_CHANGED", "Conversation changed")
+        # A provider may swallow CancelledError and return a late result.
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
 
+        async with _transaction(session, write=True):
+            await revalidate_generation(
+                session,
+                case_id,
+                agent_id,
+                assignment_version=assignment_version,
+                source=source,
+                expected_summary=None,
+            )
             draft = CaseSummary(
                 case_id=case_id,
                 created_by_id=agent_id,
@@ -152,6 +192,12 @@ async def _checked_summary(
 ) -> SummaryResponse:
     # Shared case and user locks block reassignment and role changes until commit.
     await _authorize(session, case_id, agent_id)
+    return await _current_version(session, case_id, expected_version, summary_id)
+
+
+async def _current_version(
+    session: AsyncSession, case_id: UUID, expected_version: int, summary_id: UUID | None
+) -> SummaryResponse:
     # populate_existing must never discard an unflushed local summary edit.
     if any(isinstance(row, CaseSummary) for row in session.dirty | session.new | session.deleted):
         raise repository.version_conflict()

@@ -121,3 +121,56 @@ async def test_two_updates_from_same_version(session_factory, assigned_case):
     assert winner.version == 2
     async with session_factory() as session:
         assert await get_summary(session, case.id, agent_id) == winner
+
+
+@pytest.mark.asyncio
+async def test_delayed_generation_releases_locks_and_preserves_edit(
+    session_factory, assigned_case, monkeypatch
+):
+    case, agent_id = assigned_case
+    started, release = asyncio.Event(), asyncio.Event()
+    complete = SummaryMockProvider.complete
+
+    async def delayed(self, messages):
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return await complete(self, messages)
+
+    monkeypatch.setattr(SummaryMockProvider, "complete", delayed)
+    async with session_factory() as first, session_factory() as second:
+        pending = asyncio.create_task(create_summary(first, case.id, agent_id))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            # NOWAIT fails immediately if the snapshot still holds shared locks.
+            async with second.begin():
+                for model, predicate in (
+                    (Case, Case.id == case.id),
+                    (Message, Message.case_id == case.id),
+                ):
+                    locked = await second.scalar(
+                        select(model.id).where(predicate).with_for_update(nowait=True)
+                    )
+                    assert locked is not None
+            draft = await create_summary(second, case.id, agent_id)
+            async with second.begin():
+                edited = await update_draft(
+                    second,
+                    case.id,
+                    draft.id,
+                    agent_id,
+                    DraftUpdate(
+                        expected_version=draft.version,
+                        item_specifications="کیف سبز با بند فلزی",
+                        missing_information=draft.missing_information,
+                        suggested_question=draft.suggested_question,
+                    ),
+                )
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+        with pytest.raises(AppException) as caught:
+            await pending
+        assert caught.value.code == "SUMMARY_ALREADY_EXISTS"
+        assert await get_summary(first, case.id, agent_id) == edited
+        assert (await first.scalars(select(CaseSummary.id))).one() == draft.id
