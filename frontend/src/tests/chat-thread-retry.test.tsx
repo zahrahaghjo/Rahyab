@@ -1,0 +1,615 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { Provider } from 'react-redux';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createAppStore } from '../app/store';
+import { ChatThread } from '../features/chat/ChatThread';
+import type { CaseMessage } from '../features/chat/types';
+
+const caseId = 'case-1';
+const messagesPath = `/api/v1/cases/${caseId}/messages`;
+const streamPath = `/api/v1/cases/${caseId}/chat/stream`;
+const retryPath = `/api/v1/cases/${caseId}/chat/retry`;
+
+function makeMessage(
+  overrides: Partial<CaseMessage> &
+    Pick<CaseMessage, 'id' | 'role' | 'content'>,
+): CaseMessage {
+  return {
+    stream_status: 'completed',
+    created_at: '2026-01-01T10:00:00Z',
+    client_message_id: null,
+    can_retry: false,
+    ...overrides,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function sseResponse(events: Array<{ event: string; data: unknown }>) {
+  const encoder = new TextEncoder();
+  const payload = events
+    .map(
+      ({ event, data }) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+    )
+    .join('');
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload));
+        controller.close();
+      },
+    }),
+    {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    },
+  );
+}
+
+function controlledSseResponse(signal?: AbortSignal | null) {
+  const encoder = new TextEncoder();
+  let streamController: ReadableStreamDefaultController<Uint8Array>;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    streamController.close();
+  };
+  const fail = () => {
+    if (closed) return;
+    closed = true;
+    streamController.error(new Error('aborted'));
+  };
+  signal?.addEventListener('abort', fail, { once: true });
+  if (signal?.aborted) fail();
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+    send(event: string, data: unknown) {
+      if (closed) return;
+      streamController.enqueue(
+        encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+      );
+    },
+    close,
+  };
+}
+
+async function readJsonBody(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Record<string, unknown>> {
+  if (typeof init?.body === 'string') {
+    return JSON.parse(init.body) as Record<string, unknown>;
+  }
+  if (input instanceof Request) {
+    return JSON.parse(await input.clone().text()) as Record<string, unknown>;
+  }
+  return {};
+}
+
+interface RecordedRequest {
+  url: URL;
+  path: string;
+  method: string;
+  body: Record<string, unknown>;
+  signal?: AbortSignal | null;
+}
+
+interface ChatServer {
+  messages: CaseMessage[];
+  retryRequests: RecordedRequest[];
+  streamRequests: RecordedRequest[];
+  onRetry: (request: RecordedRequest) => Response | Promise<Response>;
+  onStream: (request: RecordedRequest) => Response | Promise<Response>;
+  fetchMock: ReturnType<typeof vi.fn>;
+}
+
+function createChatServer(
+  messages: CaseMessage[],
+  handlers?: {
+    onRetry?: ChatServer['onRetry'];
+    onStream?: ChatServer['onStream'];
+  },
+): ChatServer {
+  const server: ChatServer = {
+    messages: [...messages],
+    retryRequests: [],
+    streamRequests: [],
+    onRetry:
+      handlers?.onRetry ??
+      (() =>
+        jsonResponse(
+          { error: { code: 'NOT_RETRYABLE', message: 'No', details: null } },
+          409,
+        )),
+    onStream:
+      handlers?.onStream ??
+      (() =>
+        jsonResponse(
+          { error: { code: 'STREAM_ACTIVE', message: 'No', details: null } },
+          409,
+        )),
+    fetchMock: vi.fn(),
+  };
+
+  server.fetchMock.mockImplementation(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase();
+      const signal =
+        init?.signal ?? (input instanceof Request ? input.signal : null);
+
+      if (url.pathname === messagesPath && method === 'GET') {
+        return jsonResponse({
+          items: [...server.messages].reverse(),
+          total: server.messages.length,
+          page: 1,
+          page_size: 100,
+        });
+      }
+
+      if (url.pathname === retryPath && method === 'POST') {
+        const request = {
+          url,
+          path: url.pathname,
+          method,
+          body: await readJsonBody(input, init),
+          signal,
+        };
+        server.retryRequests.push(request);
+        return await server.onRetry(request);
+      }
+
+      if (url.pathname === streamPath && method === 'POST') {
+        const request = {
+          url,
+          path: url.pathname,
+          method,
+          body: await readJsonBody(input, init),
+          signal,
+        };
+        server.streamRequests.push(request);
+        return await server.onStream(request);
+      }
+
+      return jsonResponse(
+        { error: { code: 'NOT_FOUND', message: 'Not found', details: null } },
+        404,
+      );
+    },
+  );
+
+  return server;
+}
+
+function renderThread(server: ChatServer) {
+  vi.stubGlobal('fetch', server.fetchMock);
+  const store = createAppStore();
+  render(
+    <Provider store={store}>
+      <ChatThread caseId={caseId} />
+    </Provider>,
+  );
+}
+
+function messageItem(content: string) {
+  const item = screen.getByText(content).closest('li');
+  if (!item) throw new Error('Message item not found');
+  return item;
+}
+
+describe('ChatThread retry', () => {
+  it('shows retry only for assistant messages with can_retry true', async () => {
+    const server = createChatServer([
+      makeMessage({
+        id: 'passenger-1',
+        role: 'passenger',
+        content: 'Retryable passenger message',
+        can_retry: true,
+        created_at: '2026-01-01T10:00:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-retryable',
+        role: 'assistant',
+        content: 'Retryable assistant message',
+        stream_status: 'failed',
+        can_retry: true,
+        created_at: '2026-01-01T10:01:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-disabled',
+        role: 'assistant',
+        content: 'Non-retryable assistant message',
+        stream_status: 'failed',
+        can_retry: false,
+        created_at: '2026-01-01T10:02:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-missing',
+        role: 'assistant',
+        content: 'Undefined retry assistant message',
+        stream_status: 'failed',
+        can_retry: undefined as unknown as boolean,
+        created_at: '2026-01-01T10:03:00Z',
+      }),
+      makeMessage({
+        id: 'agent-1',
+        role: 'agent',
+        content: 'Retryable agent message',
+        can_retry: true,
+        created_at: '2026-01-01T10:04:00Z',
+      }),
+    ]);
+    renderThread(server);
+
+    await screen.findByText('Retryable assistant message');
+    expect(
+      screen.getAllByRole('button', { name: 'درخواست دوباره' }),
+    ).toHaveLength(1);
+    expect(
+      within(messageItem('Retryable assistant message')).getByRole('button', {
+        name: 'درخواست دوباره',
+      }),
+    ).not.toBeNull();
+    for (const content of [
+      'Retryable passenger message',
+      'Non-retryable assistant message',
+      'Undefined retry assistant message',
+      'Retryable agent message',
+    ]) {
+      expect(
+        within(messageItem(content)).queryByRole('button', {
+          name: 'درخواست دوباره',
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it('retries the existing assistant message without resubmitting the question', async () => {
+    const server = createChatServer(
+      [
+        makeMessage({
+          id: 'passenger-1',
+          role: 'passenger',
+          content: 'Where is my bag?',
+          client_message_id: 'client-1',
+          created_at: '2026-01-01T10:00:00Z',
+        }),
+        makeMessage({
+          id: 'assistant-1',
+          role: 'assistant',
+          content: 'Partial answer',
+          stream_status: 'failed',
+          can_retry: true,
+          created_at: '2026-01-01T10:01:00Z',
+        }),
+      ],
+      {
+        onRetry: () => {
+          const target = server.messages.find(
+            (message) => message.id === 'assistant-1',
+          );
+          if (!target) throw new Error('Target message missing');
+          target.content = 'Complete retried answer';
+          target.stream_status = 'completed';
+          target.can_retry = false;
+          return sseResponse([
+            {
+              event: 'message_start',
+              data: { message_id: 'assistant-1' },
+            },
+            {
+              event: 'text_delta',
+              data: { text: 'Complete retried answer' },
+            },
+            {
+              event: 'message_end',
+              data: { message_id: 'assistant-1' },
+            },
+          ]);
+        },
+      },
+    );
+    renderThread(server);
+
+    await screen.findByText('Partial answer');
+    fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
+
+    expect(await screen.findByText('Complete retried answer')).not.toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText('Partial answer')).toBeNull(),
+    );
+    expect(server.retryRequests).toHaveLength(1);
+    const [request] = server.retryRequests;
+    expect(request.path).toBe(retryPath);
+    expect(request.method).toBe('POST');
+    expect(request.body).toEqual({ message_id: 'assistant-1' });
+    expect(Object.keys(request.body)).toEqual(['message_id']);
+    expect(server.streamRequests).toHaveLength(0);
+    expect(screen.getAllByText('Where is my bag?')).toHaveLength(1);
+    expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'درخواست دوباره' }),
+      ).toBeNull(),
+    );
+  });
+
+  it('keeps the previous message and retry action when retry fails', async () => {
+    const server = createChatServer(
+      [
+        makeMessage({
+          id: 'passenger-1',
+          role: 'passenger',
+          content: 'Where is my bag?',
+          created_at: '2026-01-01T10:00:00Z',
+        }),
+        makeMessage({
+          id: 'assistant-1',
+          role: 'assistant',
+          content: 'Original partial answer',
+          stream_status: 'failed',
+          can_retry: true,
+          created_at: '2026-01-01T10:01:00Z',
+        }),
+      ],
+      {
+        onRetry: () =>
+          jsonResponse(
+            {
+              error: {
+                code: 'NOT_RETRYABLE',
+                message: 'Not retryable',
+                details: null,
+              },
+            },
+            409,
+          ),
+      },
+    );
+    renderThread(server);
+
+    await screen.findByText('Original partial answer');
+    fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'وضعیت پاسخ را دوباره بررسی کنید.',
+      ),
+    );
+    expect(screen.getAllByText('Original partial answer')).toHaveLength(1);
+    expect(screen.getAllByText('Where is my bag?')).toHaveLength(1);
+    expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'درخواست دوباره' }),
+      ).not.toBeNull(),
+    );
+    expect(server.retryRequests).toHaveLength(1);
+  });
+
+  it('prevents repeated clicks from creating duplicate retry requests', async () => {
+    let activeStream: ReturnType<typeof controlledSseResponse> | undefined;
+    const server = createChatServer(
+      [
+        makeMessage({
+          id: 'assistant-1',
+          role: 'assistant',
+          content: 'Failed answer',
+          stream_status: 'failed',
+          can_retry: true,
+        }),
+      ],
+      {
+        onRetry: ({ signal }) => {
+          activeStream = controlledSseResponse(signal);
+          return activeStream.response;
+        },
+      },
+    );
+    renderThread(server);
+
+    await screen.findByText('Failed answer');
+    const retryButton = screen.getByRole('button', { name: 'درخواست دوباره' });
+    fireEvent.click(retryButton);
+    await waitFor(() => expect(server.retryRequests).toHaveLength(1));
+    expect(screen.getByText('در حال تلاش دوباره...')).not.toBeNull();
+    fireEvent.click(retryButton);
+    fireEvent.click(retryButton);
+    expect(server.retryRequests).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'توقف' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'پاسخ را متوقف کردید.',
+      ),
+    );
+    expect(activeStream).toBeDefined();
+  });
+
+  it('stops a retry stream and keeps the new response retryable', async () => {
+    let activeStream: ReturnType<typeof controlledSseResponse> | undefined;
+    const server = createChatServer(
+      [
+        makeMessage({
+          id: 'assistant-1',
+          role: 'assistant',
+          content: 'Old failed answer',
+          stream_status: 'failed',
+          can_retry: true,
+          created_at: '2026-01-01T10:01:00Z',
+        }),
+      ],
+      {
+        onRetry: ({ signal }) => {
+          activeStream = controlledSseResponse(signal);
+          signal?.addEventListener('abort', () => {
+            const previous = server.messages.find(
+              (message) => message.id === 'assistant-1',
+            );
+            if (previous) previous.can_retry = false;
+            server.messages.push(
+              makeMessage({
+                id: 'assistant-2',
+                role: 'assistant',
+                content: 'Tracked retry attempt',
+                stream_status: 'cancelled',
+                can_retry: true,
+                created_at: '2026-01-01T10:02:00Z',
+              }),
+            );
+            activeStream?.close();
+          });
+          return activeStream.response;
+        },
+      },
+    );
+    renderThread(server);
+
+    await screen.findByText('Old failed answer');
+    fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
+    await waitFor(() => expect(server.retryRequests).toHaveLength(1));
+
+    activeStream?.send('message_start', { message_id: 'assistant-2' });
+    activeStream?.send('text_delta', { text: 'Streaming retry attempt' });
+    await screen.findByText('Streaming retry attempt');
+    fireEvent.click(screen.getByRole('button', { name: 'توقف' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'پاسخ را متوقف کردید.',
+      ),
+    );
+    expect(server.retryRequests[0].signal?.aborted).toBe(true);
+    await screen.findByText('Tracked retry attempt');
+    const newRetryItem = messageItem('Tracked retry attempt');
+    expect(
+      within(newRetryItem).getByRole('button', { name: 'درخواست دوباره' }),
+    ).not.toBeNull();
+    expect(
+      within(messageItem('Old failed answer')).queryByRole('button', {
+        name: 'درخواست دوباره',
+      }),
+    ).toBeNull();
+    expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(2);
+  });
+
+  it('keeps existing send and stop-stream behavior working', async () => {
+    const server = createChatServer([], {
+      onStream: ({ body, signal }) => {
+        const clientMessageId = String(body.client_message_id);
+        server.messages.push(
+          makeMessage({
+            id: 'passenger-server-1',
+            role: 'passenger',
+            content: String(body.content),
+            client_message_id: clientMessageId,
+            created_at: '2026-01-01T10:00:00Z',
+          }),
+          makeMessage({
+            id: 'assistant-server-1',
+            role: 'assistant',
+            content: 'Streamed reply',
+            created_at: '2026-01-01T10:01:00Z',
+          }),
+        );
+        const stream = controlledSseResponse(signal);
+        stream.send('message_start', {
+          message_id: 'assistant-server-1',
+        });
+        stream.send('text_delta', { text: 'Streamed reply' });
+        stream.send('message_end', {
+          message_id: 'assistant-server-1',
+        });
+        stream.close();
+        return stream.response;
+      },
+    });
+    renderThread(server);
+
+    await screen.findByText('هنوز پیامی در این پرونده ثبت نشده است.');
+    fireEvent.change(screen.getByLabelText('متن پیام'), {
+      target: { value: 'New passenger question' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+
+    await screen.findByText('Streamed reply');
+    expect(server.streamRequests).toHaveLength(1);
+    expect(server.streamRequests[0].path).toBe(streamPath);
+    expect(server.streamRequests[0].method).toBe('POST');
+    expect(server.streamRequests[0].body.content).toBe(
+      'New passenger question',
+    );
+    expect(typeof server.streamRequests[0].body.client_message_id).toBe(
+      'string',
+    );
+    expect(
+      String(server.streamRequests[0].body.client_message_id).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText('New passenger question')).toHaveLength(1);
+    expect(screen.getAllByText('Streamed reply')).toHaveLength(1);
+  });
+
+  it('stops an active send stream', async () => {
+    let activeStream: ReturnType<typeof controlledSseResponse> | undefined;
+    const server = createChatServer([], {
+      onStream: ({ body, signal }) => {
+        server.messages.push(
+          makeMessage({
+            id: 'passenger-server-1',
+            role: 'passenger',
+            content: String(body.content),
+            client_message_id: String(body.client_message_id),
+            created_at: '2026-01-01T10:00:00Z',
+          }),
+        );
+        activeStream = controlledSseResponse(signal);
+        return activeStream.response;
+      },
+    });
+    renderThread(server);
+
+    await screen.findByText('هنوز پیامی در این پرونده ثبت نشده است.');
+    fireEvent.change(screen.getByLabelText('متن پیام'), {
+      target: { value: 'Question to stop' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+    const stopButton = await screen.findByRole('button', { name: 'توقف' });
+    activeStream?.send('message_start', { message_id: 'assistant-server-1' });
+    fireEvent.click(stopButton);
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'پاسخ را متوقف کردید.',
+      ),
+    );
+    expect(server.streamRequests[0].signal?.aborted).toBe(true);
+    await screen.findByText('Question to stop');
+    expect(screen.queryByRole('button', { name: 'توقف' })).toBeNull();
+  });
+});

@@ -1,0 +1,340 @@
+import { Bot, Headset, Send, UserRound } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+
+import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
+import { chatApi } from '../../api/chat';
+import { Button } from '../../components/common/Button';
+import { ErrorState } from '../../components/common/ErrorState';
+import { LoadingState } from '../../components/common/LoadingState';
+import { formatTime } from '../../utils/formatDate';
+import type { CaseMessage } from './types';
+
+interface ChatThreadProps {
+  caseId: string;
+}
+
+const senderLabels = {
+  passenger: 'شما',
+  agent: 'پشتیبان',
+  assistant: 'دستیار هوشمند',
+  system: 'سامانه',
+};
+
+function sortMessages(messages: CaseMessage[]) {
+  const unique = [...new Map(messages.map((item) => [item.id, item])).values()];
+  return unique.sort(
+    (left, right) =>
+      new Date(left.created_at).getTime() -
+        new Date(right.created_at).getTime() || left.id.localeCompare(right.id),
+  );
+}
+
+export function ChatThread({ caseId }: ChatThreadProps) {
+  const [fetchPage] = useLazyGetCaseMessagesQuery();
+  const api = useMemo(() => chatApi(caseId), [caseId]);
+  const [messages, setMessages] = useState<CaseMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [sendError, setSendError] = useState('');
+  const [refreshToken, setRefreshToken] = useState(0);
+  const controller = useRef<AbortController | null>(null);
+
+  useEffect(() => () => controller.current?.abort(), []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadMessages() {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const first = await fetchPage({
+          caseId,
+          page: 1,
+          page_size: 100,
+        }).unwrap();
+        const loaded = [...first.items];
+        for (let page = 2; loaded.length < first.total; page += 1) {
+          const next = await fetchPage({
+            caseId,
+            page,
+            page_size: 100,
+          }).unwrap();
+          if (!next.items.length) break;
+          loaded.push(...next.items);
+        }
+        if (!cancelled) setMessages(sortMessages(loaded));
+      } catch {
+        if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void loadMessages();
+    return () => {
+      cancelled = true;
+    };
+  }, [caseId, fetchPage, refreshToken]);
+
+  function upsertAssistant(id: string, nextContent: string) {
+    setMessages((current) => {
+      const existing = current.find((item) => item.id === id);
+      const assistantMessage: CaseMessage = {
+        id,
+        role: 'assistant',
+        content: nextContent,
+        stream_status: 'streaming',
+        created_at: existing?.created_at ?? new Date().toISOString(),
+        client_message_id: null,
+        can_retry: false,
+      };
+      return sortMessages([
+        ...current.filter((item) => item.id !== id),
+        assistantMessage,
+      ]);
+    });
+  }
+
+  async function handleSend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const content = draft.trim();
+    if (!content || sending || controller.current) return;
+
+    const clientMessageId = crypto.randomUUID();
+    const abortController = new AbortController();
+    controller.current = abortController;
+    setDraft('');
+    setSendError('');
+    setSending(true);
+    setMessages((current) =>
+      sortMessages([
+        ...current,
+        {
+          id: clientMessageId,
+          role: 'passenger',
+          content,
+          stream_status: 'completed',
+          created_at: new Date().toISOString(),
+          client_message_id: clientMessageId,
+          can_retry: false,
+        },
+      ]),
+    );
+
+    try {
+      await api.stream(
+        { content, client_message_id: clientMessageId },
+        abortController.signal,
+        upsertAssistant,
+      );
+    } catch (error) {
+      setSendError(
+        abortController.signal.aborted
+          ? 'پاسخ را متوقف کردید.'
+          : (error as Error).message,
+      );
+    } finally {
+      if (controller.current === abortController) controller.current = null;
+      setSending(false);
+      setRefreshToken((value) => value + 1);
+    }
+  }
+
+  async function handleRetry(message: CaseMessage) {
+    if (
+      message.role !== 'assistant' ||
+      message.can_retry !== true ||
+      controller.current
+    )
+      return;
+
+    const abortController = new AbortController();
+    controller.current = abortController;
+    setSendError('');
+    setSending(true);
+    setRetryingId(message.id);
+
+    try {
+      await api.stream(
+        { message_id: message.id },
+        abortController.signal,
+        upsertAssistant,
+      );
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === message.id ? { ...item, can_retry: false } : item,
+        ),
+      );
+    } catch (error) {
+      setSendError(
+        abortController.signal.aborted
+          ? 'پاسخ را متوقف کردید.'
+          : (error as Error).message,
+      );
+    } finally {
+      if (controller.current === abortController) controller.current = null;
+      setRetryingId(null);
+      setSending(false);
+      setRefreshToken((value) => value + 1);
+    }
+  }
+
+  if (loading && !messages.length) {
+    return <LoadingState label="در حال دریافت پیام‌ها..." />;
+  }
+
+  if (loadError && !messages.length) {
+    return (
+      <div className="p-4">
+        <ErrorState
+          title="دریافت پیام‌ها ناموفق بود"
+          message="بارگذاری گفت‌وگوی این پرونده با خطا مواجه شد."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => setRefreshToken((value) => value + 1)}
+            >
+              تلاش دوباره
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <ol
+        aria-label="پیام‌های پرونده"
+        className="flex flex-1 flex-col gap-4 bg-gradient-to-b from-page/50 to-transparent p-4 md:p-5"
+      >
+        {!messages.length && (
+          <li className="py-8 text-center text-sm text-muted">
+            هنوز پیامی در این پرونده ثبت نشده است.
+          </li>
+        )}
+        {messages.map((message) => {
+          const isPassenger = message.role === 'passenger';
+          const isAssistant = message.role === 'assistant';
+          const isAgent = message.role === 'agent';
+          return (
+            <li
+              key={message.id}
+              className={`flex max-w-[90%] flex-col gap-1.5 sm:max-w-[78%] ${
+                isPassenger ? 'self-start items-start' : 'self-end items-end'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted">
+                {!isPassenger && (
+                  <span className="grid h-5 w-5 place-items-center rounded-full bg-brand-soft text-brand">
+                    {isAssistant ? (
+                      <Bot size={12} aria-hidden="true" />
+                    ) : isAgent ? (
+                      <Headset size={12} aria-hidden="true" />
+                    ) : (
+                      <UserRound size={12} aria-hidden="true" />
+                    )}
+                  </span>
+                )}
+                <span className="font-medium">
+                  {senderLabels[message.role] ?? message.role}
+                </span>
+                <span aria-hidden="true">·</span>
+                <time dateTime={message.created_at}>
+                  {formatTime(message.created_at)}
+                </time>
+              </div>
+              <div
+                className={`whitespace-pre-wrap px-4 py-3 text-sm leading-7 shadow-sm ${
+                  isPassenger
+                    ? 'rounded-2xl rounded-br-md bg-gradient-to-br from-brand to-brand-strong text-white'
+                    : 'rounded-2xl rounded-bl-md border border-line/80 bg-surface text-ink'
+                }`}
+              >
+                {message.content}
+                {message.stream_status === 'streaming' && (
+                  <p className="mt-1 text-xs text-muted">در حال پاسخ...</p>
+                )}
+                {isAssistant && retryingId === message.id && (
+                  <p className="mt-1 text-xs text-muted">
+                    در حال تلاش دوباره...
+                  </p>
+                )}
+                {isAssistant && message.can_retry === true && (
+                  <div className="mt-2">
+                    <Button
+                      variant="secondary"
+                      disabled={sending}
+                      onClick={() => void handleRetry(message)}
+                    >
+                      درخواست دوباره
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      {sendError && (
+        <p role="alert" className="px-4 pb-2 text-xs text-red-600">
+          {sendError}
+        </p>
+      )}
+
+      <form
+        onSubmit={handleSend}
+        className="flex items-end gap-2 border-t border-line/80 bg-surface p-4"
+      >
+        <label htmlFor="message" className="sr-only">
+          متن پیام
+        </label>
+        <textarea
+          id="message"
+          rows={1}
+          value={draft}
+          disabled={sending}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+          placeholder="پیام خود را بنویسید..."
+          className="min-h-12 flex-1 resize-none rounded-xl border border-line bg-page/50 px-4 py-3 text-sm leading-6 text-ink transition-colors placeholder:text-muted/60 hover:border-brand/30 focus:border-brand focus:bg-surface focus:outline-none focus:ring-4 focus:ring-brand/10 disabled:opacity-60"
+        />
+        {sending ? (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => controller.current?.abort()}
+            className="shrink-0 px-3.5"
+          >
+            توقف
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            disabled={!draft.trim()}
+            aria-label="ارسال پیام"
+            className="shrink-0 px-3.5"
+          >
+            <Send aria-hidden="true" />
+            <span className="hidden sm:inline">ارسال</span>
+          </Button>
+        )}
+      </form>
+    </div>
+  );
+}
