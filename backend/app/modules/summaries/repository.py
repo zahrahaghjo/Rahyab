@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.context import build_case_context
@@ -11,7 +11,7 @@ from app.ai.schemas import ConversationContext, SummaryResult
 from app.core.exceptions import AppException
 from app.models import CaseSummary, Message
 
-from .schemas import SummaryResponse
+from .schemas import DraftUpdate, SummaryResponse
 
 
 async def source(
@@ -49,7 +49,8 @@ async def ensure_absent(session: AsyncSession, case_id: UUID) -> None:
 
 
 def serialize(result: SummaryResult) -> str:
-    return json.dumps(result.model_dump(exclude={"suggested_question"}), ensure_ascii=False)
+    fields = result.model_dump(include={"item_specifications", "missing_information"})
+    return json.dumps(fields, ensure_ascii=False)
 
 
 def _content_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -94,3 +95,35 @@ async def current(session: AsyncSession, case_id: UUID) -> SummaryResponse:
     if len(rows) > 1:
         raise AppException(409, "SUMMARY_INCOMPATIBLE", "Cannot determine current summary")
     return deserialize(rows[0])
+
+
+def version_conflict() -> AppException:
+    return AppException(
+        409, "SUMMARY_VERSION_CONFLICT", "The summary has been modified. Refresh and try again."
+    )
+
+
+async def update_draft(
+    session: AsyncSession, case_id: UUID, summary_id: UUID, change: DraftUpdate
+) -> SummaryResponse:
+    """Compare and swap after the service locks the case and verifies access."""
+    statement = (
+        update(CaseSummary)
+        .where(
+            CaseSummary.case_id == case_id,
+            CaseSummary.id == summary_id,
+            CaseSummary.version == change.expected_version,
+            CaseSummary.status == "draft",
+        )
+        .values(
+            content=serialize(change),
+            suggested_question=change.suggested_question,
+            version=CaseSummary.version + 1,
+        )
+        .returning(CaseSummary)
+        .execution_options(populate_existing=True, synchronize_session="fetch")
+    )
+    row = await session.scalar(statement)
+    if row is None:
+        raise version_conflict()
+    return deserialize(row)

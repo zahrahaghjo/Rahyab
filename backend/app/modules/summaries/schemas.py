@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,6 +9,15 @@ from app.ai.schemas import SummaryResult
 
 class GenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+ExpectedVersion = Annotated[int, Field(strict=True, gt=0)]
+
+
+class DraftUpdate(SummaryResult, revalidate_instances="always"):
+    """Complete draft text and the summary version observed by the caller."""
+
+    expected_version: ExpectedVersion
 
 
 class SummaryResponse(SummaryResult):

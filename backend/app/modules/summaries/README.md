@@ -1,4 +1,4 @@
-# Support summaries — 10.8 Phase B.1
+# Support summaries — 10.8 Phase B.1 and 10.11
 
 This module creates and retrieves the first summary of an assigned case.
 All policies and HTTP shapes below are provisional. The GET route is a proposed
@@ -106,9 +106,89 @@ The creator is the authenticated agent, review fields are null, version is 1
 and status is draft. Count all eligible turns before trimming. Incompatible
 legacy content or multiple rows produce 409 on GET without modifying any row.
 
+## Optimistic draft versions (10.11)
+
+The existing non-negative integer column is a concurrency token for one current
+row. Creation explicitly starts at 1 even though the database default is 0.
+GET, duplicate generation, failed generation and rejected writes do not advance
+the version. Compatible legacy rows at 0 remain readable. Changing them requires
+a team-approved conversion. Multiple rows are ambiguous and remain untouched.
+
+Use the internal `service.update_draft` operation with the authenticated actor
+ID. No editing or review route is registered. `DraftUpdate` requires all three
+validated text fields and a strict positive integer `expected_version`. Missing
+values, booleans, floats, strings, zero, negatives and extra fields are invalid.
+Only the text columns, the server-managed version and the existing automatic
+update timestamp can change. Every accepted write advances the version once,
+even if the submitted text is identical.
+
+Example for a fresh session with a previously read version of 1
+
+```python
+from app.modules.summaries.schemas import DraftUpdate
+from app.modules.summaries.service import update_draft
+
+change = DraftUpdate(
+    expected_version=1,
+    item_specifications="Blue bag with a striped strap",
+    missing_information="Material unknown",
+    suggested_question="What material is the bag made of?",
+)
+async with session_factory.begin() as session:
+    updated = await update_draft(session, case_id, summary_id, agent_id, change)
+# After commit the new version is 2. Reusing change now raises a conflict.
+```
+
+The caller owns commit and rollback. Auth may already have opened a transaction
+through autobegin. In that case use the request session directly and commit
+only the intended unit of work. Roll back on failure, including cancellation,
+and translate commit failures to safe storage errors at that boundary. Do not
+nest another begin or mix pending summary ORM writes into this session. The
+service disables autoflush and rejects pending summary changes before refreshing
+cached rows. Use returned values after commit instead of expired ORM attributes.
+Keep the transaction short and free of provider calls.
+
+PostgreSQL takes shared locks on Case then User before reading the summary.
+They permit competing readers and block reassignment, closure and role changes
+through the write. The final UPDATE requires matching case ID, summary ID,
+draft status and expected version. SQL adds one to the stored version and
+RETURNING refreshes the session. A preliminary read alone cannot prevent races.
+At READ COMMITTED, if two callers submit version 1, one can commit version 2.
+The other gets no matching row and cannot replace the winning data.
+
+An outdated or future version raises an AppException mapped to HTTP 409 by
+the existing handler. The caller should preserve its draft and fetch the
+current summary before reconciling changes. The conflict leaves the transaction
+usable. Release locks promptly.
+
+```json
+{"error":{"code":"SUMMARY_VERSION_CONFLICT","message":"The summary has been modified. Refresh and try again.","details":null}}
+```
+
+An inaccessible case is rejected before summary lookup. A missing or mismatched
+summary returns SUMMARY_NOT_FOUND (404). Legacy zero, malformed or ambiguous
+rows return SUMMARY_INCOMPATIBLE (409). Non-drafts return SUMMARY_NOT_EDITABLE
+(409) for a matching positive version.
+
+### Integration boundaries
+
+- Future PATCH should merge allowed fields with the selected draft while
+  retaining the client's expected version. Review needs a separate authorized
+  transition with the same conditional increment and server-set reviewer data.
+- Case.revision tracks general case changes. Case.assignment_version tracks
+  handoffs. CaseSummary.version only protects the summary. Stale detection
+  (10.12) still needs a reliable public source indicator. For delayed generation
+  (10.17), capture the original summary ID and version before calling AI,
+  recheck source and assignment afterward, then use that original token.
+- This updates one row in place. It cannot reconstruct earlier text, identify
+  each editor or prove the exact source from a message count. The state machine
+  calls for prior versions or sufficient audit metadata. Agree with the lead
+  on history storage, source identity, legacy conversion and database constraints
+  before enabling public updates. All writers must honor the version predicate.
+
 ## Verification and remaining team decisions
 
-Run `pytest backend/tests/test_summaries.py tests/backend/ai` with development
+Run `pytest backend/tests/test_summary_versions.py backend/tests/test_summaries.py tests/backend/ai` with development
 dependencies and mock mode. SQLite exercises controlled overlapping requests.
 For actual competing writes, set `TEST_DATABASE_URL` to an isolated disposable
 PostgreSQL database using asyncpg and run `pytest backend/tests/test_summaries_postgres.py`.
@@ -123,5 +203,5 @@ The fixture creates and drops its own random schema. Never use shared databases.
 - Confirm a reliable public history revision with Chat. This implementation
   compares two snapshots and cannot detect every transient change. It does
   not mark later changes stale after insertion.
-- Editing, regeneration, review, version history (10.11), stale detection
+- Public editing, regeneration, review, immutable history, stale detection
   (10.12) and delayed regeneration handling (10.17) require separate work.

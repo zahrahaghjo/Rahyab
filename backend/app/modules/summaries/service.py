@@ -1,4 +1,4 @@
-"""Create the first support draft without holding database resources during AI work."""
+"""Authorize summary reads, generation and version-checked draft changes."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,13 +22,22 @@ from app.core.exceptions import AppException
 from app.models import Case, CaseSummary, User
 
 from . import repository
-from .schemas import SummaryResponse
+from .schemas import DraftUpdate, SummaryResponse
+
+
+@asynccontextmanager
+async def _storage_errors() -> AsyncIterator[None]:
+    try:
+        yield
+    except SQLAlchemyError:
+        # SQLAlchemy errors can carry statement parameters.
+        raise AppException(503, "SUMMARY_STORAGE_ERROR", "Summary storage unavailable") from None
 
 
 @asynccontextmanager
 async def _transaction(session: AsyncSession, *, write: bool = False) -> AsyncIterator[None]:
     """End Auth's read transaction or start a fresh, isolated write transaction."""
-    try:
+    async with _storage_errors():
         if write:
             async with session.begin():
                 yield
@@ -38,9 +47,6 @@ async def _transaction(session: AsyncSession, *, write: bool = False) -> AsyncIt
                     yield
             finally:
                 await session.rollback()
-    except SQLAlchemyError:
-        # SQLAlchemy errors can carry statement parameters.
-        raise AppException(503, "SUMMARY_STORAGE_ERROR", "Summary storage unavailable") from None
 
 
 async def _authorize(
@@ -120,3 +126,34 @@ async def get_summary(session: AsyncSession, case_id: UUID, agent_id: UUID) -> S
     async with _transaction(session):
         await _authorize(session, case_id, agent_id)
         return await repository.current(session, case_id)
+
+
+async def update_draft(
+    session: AsyncSession,
+    case_id: UUID,
+    summary_id: UUID,
+    agent_id: UUID,
+    change: DraftUpdate,
+) -> SummaryResponse:
+    """Join the caller's transaction. The caller must commit or roll back promptly."""
+    change = DraftUpdate.model_validate(change)
+    async with _storage_errors():
+        with session.no_autoflush:
+            # Shared case and user locks block reassignment and role changes until commit.
+            await _authorize(session, case_id, agent_id)
+            # populate_existing must never discard an unflushed local summary edit.
+            if any(
+                isinstance(row, CaseSummary)
+                for row in session.dirty | session.new | session.deleted
+            ):
+                raise repository.version_conflict()
+            current = await repository.current(session, case_id)
+            if current.id != summary_id:
+                raise AppException(404, "SUMMARY_NOT_FOUND", "Summary not found")
+            if current.version == 0:
+                raise AppException(409, "SUMMARY_INCOMPATIBLE", "Legacy summary is read-only")
+            if current.version != change.expected_version:
+                raise repository.version_conflict()
+            if current.status != "draft":
+                raise AppException(409, "SUMMARY_NOT_EDITABLE", "Only drafts can be changed")
+            return await repository.update_draft(session, case_id, summary_id, change)
