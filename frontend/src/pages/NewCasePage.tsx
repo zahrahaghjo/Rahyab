@@ -3,38 +3,138 @@ import {
   BusFront,
   CalendarClock,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Copy,
   Lightbulb,
   UserRound,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 
+import { useCreateCaseMutation } from '../api/casesApi';
+import { useGetTripsQuery } from '../api/tripsApi';
 import { BackLink } from '../components/common/BackLink';
 import { Button } from '../components/common/Button';
 import { buttonClassName } from '../components/common/buttonStyles';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
+import { ErrorState } from '../components/common/ErrorState';
+import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
-import { createMockCase, itemTypes } from '../features/cases';
-import type { CaseSummary, ItemType } from '../features/cases';
-import { addMockCaseMessage, createPassengerMessage } from '../features/chat';
-import { getMockTrip } from '../features/trips';
+import { itemTypes } from '../features/cases';
+import type { ItemType } from '../features/cases';
 import { formatDateTime } from '../utils/formatDate';
 
-type CopyStatus = 'idle' | 'copied' | 'failed';
+function getCreateCaseErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'status' in error) {
+    const { status, data } = error as { status?: unknown; data?: unknown };
+    let code: string | undefined;
+
+    if (typeof data === 'object' && data !== null && 'error' in data) {
+      const apiError = (data as { error?: unknown }).error;
+      if (
+        typeof apiError === 'object' &&
+        apiError !== null &&
+        'code' in apiError
+      ) {
+        const value = (apiError as { code?: unknown }).code;
+        if (typeof value === 'string') code = value;
+      }
+    }
+
+    if (code === 'TRIP_NOT_FOUND' || status === 404) {
+      return 'سفر انتخاب‌شده یافت نشد یا به حساب شما تعلق ندارد.';
+    }
+    if (code === 'CLIENT_MESSAGE_ID_CONFLICT' || status === 409) {
+      return 'این درخواست قبلاً با اطلاعات متفاوت ثبت شده است. لطفاً دوباره تلاش کنید.';
+    }
+    if (status === 'FETCH_ERROR' || status === 'TIMEOUT_ERROR') {
+      return 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کرده و دوباره تلاش کنید.';
+    }
+    if (status === 422) {
+      return 'اطلاعات واردشده معتبر نیست. لطفاً فیلدها را بررسی کنید.';
+    }
+    if (typeof status === 'number' && status >= 500) {
+      return 'ثبت پرونده روی سرور انجام نشد. لطفاً دوباره تلاش کنید.';
+    }
+  }
+  return 'ثبت پرونده انجام نشد. دوباره تلاش کنید.';
+}
 
 export function NewCasePage() {
   const { tripId } = useParams();
-  const trip = getMockTrip(tripId);
+  const navigate = useNavigate();
+  const {
+    data: tripsData,
+    isLoading: tripsLoading,
+    isError: tripsError,
+    refetch,
+  } = useGetTripsQuery({ page: 1, page_size: 100 });
+  const [createCase, { isLoading: isCreating }] = useCreateCaseMutation();
+  const trip = tripsData?.items.find((item) => item.id === tripId);
   const [itemType, setItemType] = useState<ItemType>('bag');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [createdCase, setCreatedCase] = useState<CaseSummary | null>(null);
-  const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
+  const requestKeyRef = useRef<{ fingerprint: string; id: string } | null>(
+    null,
+  );
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!trip || isCreating) return;
+    if (!description.trim()) {
+      setError('لطفاً توضیحات شیء گم‌شده را وارد کنید.');
+      return;
+    }
+    setError(null);
+
+    const trimmedDescription = description.trim();
+    const fingerprint = `${trip.id}\n${itemType}\n${trimmedDescription}`;
+    if (requestKeyRef.current?.fingerprint !== fingerprint) {
+      requestKeyRef.current = {
+        fingerprint,
+        id: crypto.randomUUID(),
+      };
+    }
+
+    try {
+      const createdCase = await createCase({
+        trip_id: trip.id,
+        item_type: itemType,
+        description: trimmedDescription,
+        client_message_id: requestKeyRef.current.id,
+      }).unwrap();
+      navigate(`/cases/${createdCase.id}`, { replace: true });
+    } catch (submitError) {
+      setError(getCreateCaseErrorMessage(submitError));
+    }
+  }
+
+  if (tripsLoading) {
+    return (
+      <section className="space-y-6">
+        <BackLink to="/trips">بازگشت به سفرها</BackLink>
+        <LoadingState label="در حال بارگذاری سفرها..." />
+      </section>
+    );
+  }
+
+  if (tripsError) {
+    return (
+      <section className="space-y-6">
+        <BackLink to="/trips">بازگشت به سفرها</BackLink>
+        <ErrorState
+          title="بارگذاری سفرها ناموفق بود"
+          message="دریافت فهرست سفرها با خطا مواجه شد."
+          action={
+            <Button variant="secondary" onClick={() => void refetch()}>
+              تلاش دوباره
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
 
   if (!trip) {
     return (
@@ -47,121 +147,6 @@ export function NewCasePage() {
           </Link>
         }
       />
-    );
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!trip) return;
-    if (!description.trim()) {
-      setError('لطفاً توضیحات شیء گم‌شده را وارد کنید.');
-      return;
-    }
-    setError(null);
-
-    const trimmedDescription = description.trim();
-    const newCase = createMockCase({
-      trip_id: trip.id,
-      item_type: itemType,
-      description: trimmedDescription,
-    });
-    addMockCaseMessage(
-      newCase.id,
-      createPassengerMessage(newCase.id, trimmedDescription),
-    );
-    setCreatedCase(newCase);
-    setCopyStatus('idle');
-  }
-
-  async function handleCopy() {
-    if (!createdCase) return;
-    try {
-      await navigator.clipboard.writeText(createdCase.tracking_code);
-      setCopyStatus('copied');
-    } catch {
-      setCopyStatus('failed');
-    }
-  }
-
-  if (createdCase) {
-    return (
-      <div className="mx-auto max-w-lg py-4">
-        <Card className="pop-in relative overflow-hidden p-7 text-center md:p-10">
-          <div
-            className="soft-pulse pointer-events-none absolute -top-20 left-1/2 h-40 w-40 -translate-x-1/2 rounded-full bg-brand/10 blur-2xl"
-            aria-hidden="true"
-          />
-          <div className="relative">
-            <span className="mx-auto grid h-16 w-16 place-items-center rounded-3xl bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/50">
-              <CheckCircle2 size={34} aria-hidden="true" />
-            </span>
-            <h1 className="mt-5 text-xl font-extrabold text-ink md:text-2xl">
-              پرونده شما با موفقیت ثبت شد
-            </h1>
-            <p className="mx-auto mt-2 max-w-sm text-sm leading-7 text-muted">
-              کد رهگیری را برای پیگیری نگه دارید. وضعیت پرونده از بخش پرونده‌های
-              من قابل مشاهده است.
-            </p>
-
-            <div
-              dir="ltr"
-              className="mx-auto mt-6 flex max-w-xs items-center justify-between gap-3 rounded-2xl border border-dashed border-brand/40 bg-brand-tint px-4 py-3"
-            >
-              <span className="font-mono text-xl font-bold tracking-[0.18em] text-brand">
-                {createdCase.tracking_code}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopy}
-                aria-label="کپی کد رهگیری"
-                className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-surface text-brand shadow-sm transition-colors hover:bg-brand hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-              >
-                {copyStatus === 'copied' ? (
-                  <Check size={18} aria-hidden="true" />
-                ) : (
-                  <Copy size={17} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-            <p
-              role="status"
-              className={`mt-2 min-h-5 text-xs ${
-                copyStatus === 'failed' ? 'text-red-600' : 'text-emerald-700'
-              }`}
-            >
-              {copyStatus === 'copied'
-                ? 'کد رهگیری کپی شد.'
-                : copyStatus === 'failed'
-                  ? 'کپی کد رهگیری انجام نشد؛ لطفاً به‌صورت دستی کپی کنید.'
-                  : ''}
-            </p>
-
-            <div className="mt-4 flex flex-wrap justify-center gap-3">
-              <Link
-                to={`/cases/${createdCase.id}`}
-                className={buttonClassName('primary')}
-              >
-                مشاهده پرونده
-              </Link>
-              <Link to="/cases" className={buttonClassName('secondary')}>
-                همه پرونده‌ها
-              </Link>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCreatedCase(null);
-                setCopyStatus('idle');
-                setDescription('');
-                setItemType('bag');
-              }}
-              className="mt-4 cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-brand transition-colors hover:text-brand-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              ثبت پرونده دیگر
-            </button>
-          </div>
-        </Card>
-      </div>
     );
   }
 
@@ -204,10 +189,11 @@ export function NewCasePage() {
                 <select
                   id="item_type"
                   value={itemType}
+                  disabled={isCreating}
                   onChange={(event) =>
                     setItemType(event.target.value as ItemType)
                   }
-                  className="min-h-12 w-full cursor-pointer appearance-none rounded-xl border border-line bg-surface px-4 py-3 pl-10 text-sm text-ink transition-colors hover:border-brand/40 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10"
+                  className="min-h-12 w-full cursor-pointer appearance-none rounded-xl border border-line bg-surface px-4 py-3 pl-10 text-sm text-ink transition-colors hover:border-brand/40 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {itemTypes.map((type) => (
                     <option key={type.value} value={type.value}>
@@ -240,6 +226,7 @@ export function NewCasePage() {
                 rows={5}
                 maxLength={600}
                 value={description}
+                disabled={isCreating}
                 onChange={(event) => {
                   setDescription(event.target.value);
                   if (error) setError(null);
@@ -249,7 +236,7 @@ export function NewCasePage() {
                 aria-describedby={
                   error ? 'description-error' : 'description-hint'
                 }
-                className={`w-full resize-y rounded-xl border bg-surface px-4 py-3 text-sm leading-7 text-ink transition-colors placeholder:text-muted/60 focus:outline-none focus:ring-4 ${
+                className={`w-full resize-y rounded-xl border bg-surface px-4 py-3 text-sm leading-7 text-ink transition-colors placeholder:text-muted/60 focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-60 ${
                   error
                     ? 'border-red-400 focus:border-red-500 focus:ring-red-100'
                     : 'border-line hover:border-brand/40 focus:border-brand focus:ring-brand/10'
@@ -275,8 +262,12 @@ export function NewCasePage() {
               <p className="text-xs leading-6 text-muted">
                 پس از ثبت، کد رهگیری یکتا برای این پرونده صادر می‌شود.
               </p>
-              <Button type="submit" className="w-full sm:w-auto">
-                ثبت پرونده
+              <Button
+                type="submit"
+                className="w-full sm:w-auto"
+                disabled={isCreating}
+              >
+                {isCreating ? 'در حال ثبت...' : 'ثبت پرونده'}
               </Button>
             </div>
           </form>

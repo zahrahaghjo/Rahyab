@@ -1,3 +1,5 @@
+import { notifyUnauthorized } from '../features/auth/sessionEvents';
+
 const base =
   import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1';
 
@@ -12,22 +14,23 @@ export interface Turn {
 export type Send =
   { content: string; client_message_id: string } | { message_id: string };
 
-export function chatApi(caseId: string, token: string) {
+export function chatApi(caseId: string) {
   const root = base + '/cases/' + encodeURIComponent(caseId);
   async function request(path: string, signal: AbortSignal, body?: Send) {
     const res = await fetch(root + path, {
       signal,
       cache: 'no-store',
+      credentials: 'include',
       method: body ? 'POST' : 'GET',
-      headers: {
-        Authorization: 'Bearer ' + token,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
     if (!res.ok) {
       const code = (await res.json().catch(() => null))?.error?.code;
-      if (res.status === 401) throw new Error('برای ادامه دوباره وارد شوید.');
+      if (res.status === 401) {
+        notifyUnauthorized();
+        throw new Error('برای ادامه دوباره وارد شوید.');
+      }
       if (code === 'AI_UNAVAILABLE' || code === 'CASE_CLOSED')
         throw new Error('پاسخ دستیار برای این پرونده فعال نیست.');
       if (code === 'STREAM_ACTIVE' || code === 'NOT_RETRYABLE')

@@ -60,14 +60,16 @@ These values differ from earlier contract drafts. Do not support both sets impli
 
 Routes are proposed until implemented. API owners must specify exact Pydantic schemas, filters, status codes, and role permissions in the PR that adds each group.
 
-### Auth and trips
+### Auth, trips, and cases
 
 - `POST /auth/login` accepts `username` and `password`; it sets an HttpOnly, SameSite=Lax `rahyab_access_token` cookie and returns `expires_in` and a safe `user` object with `id`, `username`, and `role`. The cookie is Secure in production.
 - `GET /auth/me` returns the authenticated user's `id`, `username`, and `role`.
 - `POST /auth/logout` clears the authentication cookie and returns 204.
 - Browser requests that set or clear authentication state, and protected state-changing requests, must send an `Origin` matching the configured CORS origin allowlist. The frontend sends cookies with `credentials: include`.
-- Trip endpoints are passenger-only. `GET /trips` returns the standard paginated envelope, ordered by `started_at` descending, with `id`, `vehicle_id`, `vehicle_model`, `vehicle_plate_number`, `started_at`, and `ended_at` per item. `page` defaults to 1 and `page_size` defaults to 10 (maximum 100).
+- Trip endpoints are passenger-only. `GET /trips` returns the standard paginated envelope, ordered by `started_at` descending, with `id`, `vehicle` (`{id, model, plate_number}`), `driver_name`, `started_at`, and `ended_at` per item. `page` defaults to 1 and `page_size` defaults to 10 (maximum 100).
 - `GET /trips/{trip_id}` returns the same trip fields. A trip that does not belong to the authenticated passenger returns 404.
+- Case endpoints are passenger-only. `POST /cases` accepts `trip_id`, `item_type`, `description`, and `client_message_id`. It creates the case and its initial public passenger message atomically, returns 201 with the case summary, and requires the trip to belong to the authenticated passenger. `client_message_id` is scoped per passenger for case-creation idempotency: replaying the same key and payload returns the existing case, while reusing it with different data returns 409 `CLIENT_MESSAGE_ID_CONFLICT`.
+- Case summaries include `id`, `tracking_code`, `trip_id`, `title` derived from `item_type`, `item_type`, `description`, `status`, `assigned_operator` (`{id, username}` or null), `revision`, `created_at`, and `updated_at`. `GET /cases` returns the paginated envelope newest first; `GET /cases/{case_id}` returns the same fields plus a nested `trip` using the Trip response shape. Other passengers' cases return 404 `CASE_NOT_FOUND`.
 
 ## Important request fields
 
