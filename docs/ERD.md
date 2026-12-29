@@ -15,6 +15,7 @@ erDiagram
     MESSAGE ||--o{ CHAT_ATTEMPT : question
     USER o|--o{ MESSAGE : sends
     CASE ||--o{ CASE_HISTORY : records
+    RESERVATION o|--o{ CASE_HISTORY : referenced_by
     CASE ||--o{ CASE_SUMMARY : summarizes
     VEHICLE o|--o{ FOUND_ITEM : found_on
     VEHICLE o|--o{ FOUND_REPORT : reported_on
@@ -36,7 +37,7 @@ erDiagram
 - `found_items`: optional vehicle, item type, description, location, private marker, status, found time, optional canonical-item reference for merged aliases.
 - `found_reports`: unique tracking code, physical item, optional vehicle, copied report details, status, optional self-reference to merged report, merge actor/reason/time.
 - `reservations`: physical item, optional report, agent, case, status, reason, cancellation reason, lifecycle timestamps. Partial unique indexes permit one active reservation per item and per case.
-- `case_history`: case, actor, previous/new agent, event, optional idempotency key, reason, timestamp. Partial unique key per case when supplied.
+- `case_history`: case, optional reservation, actor, previous/new agent, event, optional idempotency key, reason, timestamp. Partial unique key per case when supplied.
 - `case_summaries`: case, creator/reviewer, content, suggested question, source message count, version, status, review and timestamps.
 
 ## Relationship and integrity rules
