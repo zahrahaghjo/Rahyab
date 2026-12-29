@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     auth_cookie_secure: bool = False
     cors_origins: list[str] = ["http://localhost:5173"]
     event_relay_interval_seconds: float = 0.25
+    event_stream_poll_interval_seconds: float = 0.25
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
 

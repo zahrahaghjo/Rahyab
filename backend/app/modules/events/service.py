@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -8,6 +9,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database.session import SessionLocal
+from app.models.case import Case
 from app.models.realtime_event import RealtimeEvent
 
 EVENT_TYPES = frozenset(
@@ -16,6 +18,12 @@ EVENT_TYPES = frozenset(
 VISIBILITIES = frozenset({"public", "internal"})
 RELAY_LOCK_KEY = 0x52414859
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EventViewer:
+    user_id: UUID
+    role: str
 
 
 def record_event(
@@ -75,10 +83,61 @@ async def publish_pending_events(
         return await publish_pending(session)
 
 
-async def relay_forever(interval: float) -> None:
+async def published_bounds(session: AsyncSession) -> tuple[int | None, int | None]:
+    row = (
+        await session.execute(
+            select(func.min(RealtimeEvent.sequence), func.max(RealtimeEvent.sequence)).where(
+                RealtimeEvent.published_at.is_not(None)
+            )
+        )
+    ).one()
+    return row[0], row[1]
+
+
+async def latest_published_sequence(session: AsyncSession) -> int:
+    sequence = await session.scalar(
+        select(func.max(RealtimeEvent.sequence)).where(
+            RealtimeEvent.published_at.is_not(None)
+        )
+    )
+    return sequence or 0
+
+
+async def fetch_published_events(
+    session: AsyncSession,
+    viewer: EventViewer,
+    after: int,
+    *,
+    limit: int = 100,
+) -> list[RealtimeEvent]:
+    query = (
+        select(RealtimeEvent)
+        .join(Case, RealtimeEvent.case_id == Case.id)
+        .where(
+            RealtimeEvent.published_at.is_not(None),
+            RealtimeEvent.sequence > after,
+        )
+    )
+    if viewer.role == "passenger":
+        query = query.where(
+            Case.passenger_id == viewer.user_id,
+            RealtimeEvent.visibility == "public",
+        )
+    elif viewer.role not in ("agent", "admin"):
+        # Agents and admins cover the support queues; all other roles are denied.
+        return []
+    return list(
+        await session.scalars(query.order_by(RealtimeEvent.sequence).limit(limit))
+    )
+
+
+async def relay_forever(
+    interval: float,
+    session_factory: async_sessionmaker[AsyncSession] = SessionLocal,
+) -> None:
     while True:
         try:
-            await publish_pending_events()
+            await publish_pending_events(session_factory)
         except asyncio.CancelledError:
             raise
         except Exception:

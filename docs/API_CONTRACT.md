@@ -10,7 +10,7 @@ This document is the shared API contract. Keep implemented routes, schemas, mode
 - Authentication: HttpOnly `rahyab_access_token` cookie for protected browser endpoints
 - Lists: `{"items":[],"total":0,"page":1,"page_size":10}`
 - Errors: `{"error":{"code":"RESOURCE_NOT_FOUND","message":"...","details":null}}`
-- Expected statuses: 200, 201, 204, 400, 401, 403, 404, 409, 422, 500, 503
+- Expected statuses: 200, 201, 204, 400, 401, 403, 404, 409, 410, 422, 500, 503
 
 ## Pagination and HTTP errors
 
@@ -141,20 +141,31 @@ Only send `message_end` after the complete response is persisted. A disconnected
 
 ## Realtime event contract
 
-This is the shared contract for passenger/agent live updates. The SSE delivery
-route `GET /events/stream` is defined here for the next stage; the transactional
-outbox and publisher are implemented first.
+This is the shared contract for passenger/agent live updates. The transactional
+outbox, publisher, and authenticated SSE delivery route `GET /events/stream` are
+implemented; frontend integration consumes this contract.
 
 ### Transport
 
 - Server-to-client stream: `GET /api/v1/events/stream?after=<sequence>` as
   `text/event-stream`. Authentication uses the existing `rahyab_access_token`
   cookie only; identity is never accepted from query parameters or event input.
+  Missing, invalid, or expired cookies return 401 before the stream starts; a
+  stream closes when its token expires.
 - The client sends its last processed `sequence` as `after` (or `Last-Event-ID`).
+  Omitting both starts at the latest published sequence (only new events).
+  Explicitly passing `after=0` replays retained events from the beginning.
   Events are at-least-once; clients deduplicate by `event_id` and apply in
   `sequence` order.
-- A cursor outside the retained event window, or an authorization change,
-  requires the client to resynchronize through the normal REST endpoints.
+- Frames use `id: <sequence>`, `event: <event_type>`, and a JSON `data:` line
+  containing the common envelope plus event-specific fields. Comment frames
+  `: keep-alive` may arrive during idle periods.
+- A cursor ahead of the published sequence, or behind the retained window,
+  returns pre-stream HTTP 410 with code `EVENT_CURSOR_UNAVAILABLE`; the client
+  must resynchronize through the normal REST endpoints. Published events are
+  currently retained without pruning.
+- Invalid `after` values return 422. The stream polls the outbox every
+  `event_stream_poll_interval_seconds` (default `0.25`).
 
 ### Common envelope
 
@@ -207,6 +218,9 @@ Every event has these fields:
   events. Internal notes and internal messages must never reach them.
 - Agents receive events for cases they are authorized to access (the support
   task defines that rule) and may receive `visibility="internal"` events.
+  Until that rule is added to the backend, the event endpoint authorizes all
+  `agent` and `admin` users for all case events, matching the support dashboard
+  queue scope; update this filter when support-case access becomes stricter.
 - `case.assignment_changed` and `case.status_changed` are public events.
 
 ### Support task integration requirements
