@@ -19,6 +19,7 @@ from app.modules.reservations.schemas import (
 )
 
 AgentDependency = Annotated[User, Depends(require_roles("agent"))]
+SupportReaderDependency = Annotated[User, Depends(require_roles("agent", "admin"))]
 
 router = APIRouter(
     tags=["Reservations"],
@@ -91,12 +92,19 @@ async def handover(
 @router.get("/cases/{case_id}/history", response_model=CaseHistoryResponse)
 async def case_history(
     case_id: UUID,
-    agent: AgentDependency,
+    reader: SupportReaderDependency,
     session: SessionDependency,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 10,
 ) -> CaseHistoryResponse:
-    return await service.history(session, case_id, agent.id, page, page_size)
+    return await service.history(
+        session,
+        case_id,
+        reader.id,
+        page,
+        page_size,
+        is_admin=reader.role == "admin",
+    )
 
 
 @router.patch("/cases/{case_id}/status", response_model=CloseCaseResponse)

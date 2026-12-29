@@ -416,13 +416,16 @@ async def handover(
 async def history(
     session: AsyncSession,
     case_id: UUID,
-    agent_id: UUID,
+    reader_id: UUID,
     page: int,
     page_size: int,
+    *,
+    is_admin: bool = False,
 ) -> CaseHistoryResponse:
-    case = await session.scalar(
-        select(Case.id).where(Case.id == case_id, Case.assigned_agent_id == agent_id)
-    )
+    case_query = select(Case.id).where(Case.id == case_id)
+    if not is_admin:
+        case_query = case_query.where(Case.assigned_agent_id == reader_id)
+    case = await session.scalar(case_query)
     if case is None:
         raise AppException(404, "CASE_NOT_FOUND", "Case not found")
     total = await session.scalar(
