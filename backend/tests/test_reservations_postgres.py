@@ -12,7 +12,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from sqlalchemy.pool import StaticPool
 
 from app.database.base import Base
-from app.models import Case, CaseHistory, FoundItem, Message, Reservation, User
+from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
 from app.modules.auth.security import hash_password
 
 pytestmark = pytest.mark.asyncio
@@ -168,6 +168,73 @@ async def test_reservation_replay_does_not_create_a_second_record(
             )
         )
         assert len(records) == 1
+
+
+async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, source_item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    async with session_factory.begin() as session:
+        target_item = FoundItem(
+            item_type="electronics",
+            description="Earbud case",
+            location="Front seat",
+            private_marker="Blue triangle sticker",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add(target_item)
+        await session.flush()
+        source_report = FoundReport(
+            tracking_code="F-710091",
+            found_item_id=source_item_id,
+            item_type="electronics",
+            description="Earbud case",
+            location="Rear seat",
+            found_at=datetime.now(timezone.utc),
+            status="active",
+        )
+        target_report = FoundReport(
+            tracking_code="F-820091",
+            found_item_id=target_item.id,
+            item_type="electronics",
+            description="Earbud case",
+            location="Front seat",
+            found_at=target_item.found_at,
+            status="active",
+        )
+        session.add_all([source_report, target_report])
+        canonical_item_id = target_item.id
+
+    await login_as(client, "agent-a", "agent-a-password")
+    merged = await client.post(
+        "/api/v1/found-reports/merge",
+        json={
+            "source_tracking_code": "F-710091",
+            "target_tracking_code": "F-820091",
+            "reason": "Confirmed private clue",
+        },
+    )
+    assert merged.status_code == 200, merged.text
+
+    # Simulate a browser that still submits the item ID it loaded before merge.
+    response = await reserve_item(client, case_id, source_item_id)
+    assert response.status_code == 201, response.text
+    assert UUID(response.json()["found_item_id"]) == canonical_item_id
+    async with session_factory() as session:
+        source_item = await session.get(FoundItem, source_item_id)
+        canonical_item = await session.get(FoundItem, canonical_item_id)
+        reservation = await session.get(Reservation, UUID(response.json()["id"]))
+        assert source_item.merged_into_item_id == canonical_item_id
+        assert source_item.status == "free"
+        assert canonical_item.status == "reserved"
+        assert reservation.found_item_id == canonical_item_id
 
 
 async def test_replaying_old_cancellation_does_not_release_new_reservation(

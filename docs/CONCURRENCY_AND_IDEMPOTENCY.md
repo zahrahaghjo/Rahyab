@@ -24,7 +24,7 @@ When assignment changes to a support agent, invalidate or cancel the active assi
 - Preserve a unique database constraint allowing at most one active reservation per physical item and, if retained as a business rule, per case.
 - Change the physical item's status and reservation status in the same transaction. Only the currently assigned agent may reserve, cancel, hand over, or close the case.
 - Scope reserve, cancel, handover, and close idempotency keys to the case and operation. A replay must validate the original actor and request data before returning the existing record.
-- A report alias resolves to the canonical item before checking/reserving.
+- A report/item alias resolves to the canonical item before checking/reserving; persist the canonical ID and return it. A reservation request racing a merge must either serialize against its locks or fail with a retryable conflict, never reserve an alias independently.
 - Merge locks both canonical items in stable ID order, checks active reservations, and commits aliases/history atomically. Reject if both sides have conflicting active reservations.
 - A report merge is an explicit agent action with a required reason. Candidate detection is advisory only. The merge stores the source report's target, actor, reason, and timestamp; it never removes tracking codes.
 - A stale frontend page cannot bypass canonical resolution or uniqueness constraints.

@@ -47,6 +47,61 @@ async def _locked_case(session: AsyncSession, case_id: UUID, agent_id: UUID) -> 
     return case
 
 
+async def _locked_canonical_item(
+    session: AsyncSession, requested_item_id: UUID
+) -> FoundItem:
+    """Resolve a possibly stale item ID and lock its alias chain consistently."""
+    requested = await session.get(FoundItem, requested_item_id)
+    if requested is None:
+        raise AppException(404, "FOUND_ITEM_NOT_FOUND", "Found item not found")
+
+    # Resolve first, then lock every known row in stable order, matching merge's
+    # lock order. Revalidate under lock so a concurrent merge cannot leave us
+    # reserving the old alias.
+    item_ids = {requested_item_id}
+    current = requested
+    while current.merged_into_item_id is not None:
+        next_id = current.merged_into_item_id
+        if next_id in item_ids:
+            raise AppException(409, "ITEM_MERGE_CYCLE", "Invalid canonical item chain")
+        item_ids.add(next_id)
+        current = await session.get(FoundItem, next_id)
+        if current is None:
+            raise AppException(409, "CANONICAL_ITEM_MISSING", "Canonical item is unavailable")
+
+    locked_items = list(
+        await session.scalars(
+            select(FoundItem)
+            .where(FoundItem.id.in_(item_ids))
+            .order_by(FoundItem.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    locked_by_id = {item.id: item for item in locked_items}
+    if len(locked_by_id) != len(item_ids):
+        raise AppException(409, "CANONICAL_ITEM_MISSING", "Canonical item is unavailable")
+
+    current = locked_by_id[requested_item_id]
+    seen: set[UUID] = set()
+    while current.merged_into_item_id is not None:
+        if current.id in seen:
+            raise AppException(409, "ITEM_MERGE_CYCLE", "Invalid canonical item chain")
+        seen.add(current.id)
+        next_id = current.merged_into_item_id
+        next_item = locked_by_id.get(next_id)
+        if next_item is None:
+            # The chain changed while locks were being acquired. Refuse this
+            # stale request; a retry will resolve against the committed merge.
+            raise AppException(
+                409,
+                "ITEM_MERGED_DURING_RESERVATION",
+                "Item identity changed; retry with the current item",
+            )
+        current = next_item
+    return current
+
+
 def _ensure_active_case(case: Case) -> None:
     if case.status != "in_progress":
         raise AppException(409, "CASE_NOT_ACTIVE", "Case is not open for agent actions")
@@ -104,6 +159,7 @@ async def reserve(
     await session.rollback()
     try:
         case = await _locked_case(session, case_id, agent_id)
+        item = await _locked_canonical_item(session, found_item_id)
         key = _key("reserve", idempotency_key)
         previous = await _history_by_key(session, case_id, key)
         if previous is not None:
@@ -114,7 +170,7 @@ async def reserve(
                 reason=reason,
             )
             reservation = await session.get(Reservation, previous.reservation_id)
-            if reservation is None or reservation.found_item_id != found_item_id:
+            if reservation is None or reservation.found_item_id != item.id:
                 raise AppException(
                     409,
                     "IDEMPOTENCY_KEY_CONFLICT",
@@ -125,11 +181,6 @@ async def reserve(
             return result
 
         _ensure_active_case(case)
-        item = await session.scalar(
-            select(FoundItem).where(FoundItem.id == found_item_id).with_for_update()
-        )
-        if item is None:
-            raise AppException(404, "FOUND_ITEM_NOT_FOUND", "Found item not found")
         if item.status != "free":
             raise AppException(409, "ITEM_ALREADY_RESERVED", "Item is not available")
 
