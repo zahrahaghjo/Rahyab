@@ -1,19 +1,38 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import type {
+  BaseQueryFn,
+  FetchArgs,
+  FetchBaseQueryError,
+} from '@reduxjs/toolkit/query';
 
-// Base URL is loaded from frontend environment variables.
-// Fallback is used for local backend development.
-const baseQuery = fetchBaseQuery({
+import { notifyUnauthorized } from '../features/auth/sessionEvents';
+
+const rawBaseQuery = fetchBaseQuery({
   baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1',
   credentials: 'include',
 });
 
+const bypassUnauthorizedRedirect = new Set(['/auth/login', '/auth/me']);
+
+export const baseQuery: BaseQueryFn<
+  string | FetchArgs,
+  unknown,
+  FetchBaseQueryError
+> = async (args, api, extraOptions) => {
+  const result = await rawBaseQuery(args, api, extraOptions);
+
+  if (result.error?.status === 401) {
+    const url = typeof args === 'string' ? args : args.url;
+    const path = url.split('?')[0];
+    if (!bypassUnauthorizedRedirect.has(path)) notifyUnauthorized();
+  }
+
+  return result;
+};
+
 export const baseApi = createApi({
   reducerPath: 'api',
-
   baseQuery,
-
   tagTypes: ['User', 'Trip', 'Case', 'Message', 'LostItem', 'Reservation'],
-
-  // Feature-specific endpoints will be injected here.
   endpoints: () => ({}),
 });
