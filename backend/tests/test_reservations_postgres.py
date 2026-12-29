@@ -12,7 +12,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from sqlalchemy.pool import StaticPool
 
 from app.database.base import Base
-from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
+from app.models import Case, CaseHistory, FoundItem, Message, Reservation, User
 from app.modules.auth.security import hash_password
 
 pytestmark = pytest.mark.asyncio
@@ -168,46 +168,6 @@ async def test_reservation_replay_does_not_create_a_second_record(
             )
         )
         assert len(records) == 1
-
-
-async def test_agent_can_create_a_found_item_and_reserve_it(
-    client: AsyncClient,
-    session_factory,
-    accounts_and_trips: dict[str, UUID],
-) -> None:
-    case_id, _ = await make_case_and_item(
-        session_factory,
-        accounts_and_trips["agent_id"],
-        accounts_and_trips["passenger_a_id"],
-        accounts_and_trips["passenger_a_shared_trip_id"],
-    )
-    await login_as(client, "agent-a", "agent-a-password")
-    item_response = await client.post(
-        "/api/v1/found-items",
-        json={
-            "vehicle_id": str(accounts_and_trips["shared_vehicle_id"]),
-            "item_type": "electronics",
-            "description": "Earbud case",
-            "location": "Rear seat",
-            "private_marker": "Blue triangle sticker",
-            "found_at": "2026-12-29T10:00:00Z",
-        },
-    )
-
-    assert item_response.status_code == 201
-    item = item_response.json()
-    assert item["tracking_code"].startswith("F-")
-    assert item["status"] == "free"
-    reservation = await reserve_item(client, case_id, UUID(item["found_item_id"]))
-
-    assert reservation.status_code == 201
-    assert reservation.json()["found_item_id"] == item["found_item_id"]
-    async with session_factory() as session:
-        report = await session.get(FoundReport, UUID(item["found_report_id"]))
-        physical_item = await session.get(FoundItem, UUID(item["found_item_id"]))
-        assert report.tracking_code == item["tracking_code"]
-        assert report.found_item_id == physical_item.id
-        assert physical_item.status == "reserved"
 
 
 async def test_replaying_old_cancellation_does_not_release_new_reservation(

@@ -131,12 +131,6 @@ These endpoints require an authenticated `agent` who is currently assigned to
 the case. State-changing requests require an allowed `Origin`. All writes lock
 the case and physical item as needed and commit their state and history together.
 
-- `POST /found-items` is agent-only. It accepts `vehicle_id` (nullable),
-  `item_type`, `description`, `location`, `private_marker`, and `found_at`.
-  It creates a free physical item and a separate active driver report with a
-  unique tracking code, returning both IDs. The response is support-only;
-  `private_marker` must never be exposed to passengers or sent to AI.
-
 - `POST /reservations` accepts `case_id`, `found_item_id`, a nonblank `reason`,
   and a UUID `idempotency_key`. It creates one active reservation and changes
   the physical item's status from `free` to `reserved`. Replaying the same key
