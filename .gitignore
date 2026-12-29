@@ -26,9 +26,6 @@ build/
 out/
 coverage/
 
-# TypeScript build info
-*.tsbuildinfo
-
 # Package manager
 .npm/
 .yarn/*
@@ -121,7 +118,4 @@ docker-compose.override.yml
 # DOCUMENTATION / GENERATED
 # =====================================
 *.generated.*
-
-# Personal agent notes
-agent.md
 ```
