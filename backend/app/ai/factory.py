@@ -8,7 +8,7 @@ import httpx
 
 from app.ai.config import AISettings
 from app.ai.mock_provider import MockProvider, SummaryMockProvider
-from app.ai.openai_provider import OpenAIProvider
+from app.ai.openai_provider import OpenAIProvider, UsageCallback
 from app.ai.provider import AIProvider, closing_resource
 
 
@@ -17,6 +17,7 @@ async def open_provider(
     settings: AISettings | None = None,
     *,
     client: httpx.AsyncClient | None = None,
+    on_usage: UsageCallback | None = None,
     operation: Literal["follow_up", "summary"] = "follow_up",
 ) -> AsyncIterator[AIProvider]:
     """Reuse the provider within the scope. Injected clients stay caller-owned."""
@@ -36,4 +37,5 @@ async def open_provider(
             api_key=config.llm_api_key.get_secret_value(),
             model=config.llm_model,
             client=http,
+            on_usage=on_usage,
         )

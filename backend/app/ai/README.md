@@ -56,6 +56,122 @@ Real mode requires all three nonblank values. Invalid settings raise a validatio
 error when loading settings. There is no automatic fallback. Reopen the provider
 scope with fresh settings after switching modes.
 
+## AvalAI and DeepSeek manual evaluation
+
+The [AvalAI DeepSeek guide](https://docs.avalai.ir/fa/providers/deepseek)
+lists `deepseek-v4.1-flash` for [Chat Completions](https://docs.avalai.ir/fa/api-reference/chat).
+Use the existing OpenAI-compatible provider. It appends `/chat/completions`
+once to the versioned base URL and sends a Bearer token over HTTPS. The
+request includes only `model`, `messages` and `stream`. No SDK, model
+substitution, thinking flags, stream options or JSON-mode settings are required
+by this client. The target is `https://api.avalai.ir/v1/chat/completions`.
+
+### Configure locally
+
+From the repository root, enter `backend/`. Add the following AI settings
+manually to the Git-ignored `backend/.env`, preserving other entries.
+If a key is already configured, preserve it unless you intend to rotate it.
+Replace the placeholder locally. Never paste a key into the command line,
+a frontend variable, a URL or a tracked example.
+
+```dotenv
+LLM_MODE=real
+LLM_BASE_URL=https://api.avalai.ir/v1
+LLM_MODEL=deepseek-v4.1-flash
+LLM_API_KEY=<developer-provided-secret>
+```
+
+Settings names are case-insensitive. Mode values are lowercase `mock`
+(default) or `real`. Explicit AISettings arguments override process variables,
+which override the working directory's .env file and defaults. Launch the
+backend and evaluation from `backend/` to use the same file. Check for
+overriding process variables without printing their values. Keep other
+backend processes stopped or explicitly in mock mode while evaluating.
+Real mode affects normal Chat and summary requests too. The CLI's one-attempt
+limit and destination checks apply only to the evaluator.
+
+Run this offline check from the repository root on Linux or macOS with
+the existing backend virtual environment.
+
+```bash
+cd backend
+.venv/bin/python -m scripts.evaluate_avalai --check-config
+```
+
+On Windows use `.venv\Scripts\python.exe` in the same directory.
+This validates the effective local settings only. Mock mode reports that
+AvalAI is disabled. A valid real configuration does not establish key
+validity, model access, credit or availability. The evaluator refuses a
+different model, a different endpoint and the placeholder. It requires no
+server, database, Docker, sign-in or customer data.
+
+### Optional live commands
+
+Each line below is a separate, potentially billable operation. Choose one
+after authorization. Run from `backend/`. Omitting `--live` prevents
+network access. Combining operations is rejected.
+
+```bash
+.venv/bin/python -m scripts.evaluate_avalai --live --follow-up --scenario missing
+.venv/bin/python -m scripts.evaluate_avalai --live --stream --scenario backpack
+.venv/bin/python -m scripts.evaluate_avalai --live --summary --scenario corrected
+.venv/bin/python -m scripts.evaluate_avalai --live --follow-up --scenario sufficient
+```
+
+Each invocation allows **at most one provider attempt** via
+`RetryPolicy(max_attempts=1)`. The regular application retry policy is unchanged.
+There is no automatic second operation or retry on timeout. A timeout does
+not prove the provider received no request. Exit codes are 0 for success,
+1 for an evaluation failure and 2 for invalid usage or configuration.
+After evaluation, restore `LLM_MODE=mock` and clear any overriding real-mode
+variables before running demos or restarting the application.
+
+All three operations accept any one synthetic scenario. Without an explicit
+`--scenario`, follow-up uses `missing`, streaming uses `backpack` and summary
+uses `corrected`. Review the actual Persian output manually.
+
+| Scenario | What to check | Estimated summary input with the current prompt |
+| --- | --- | ---: |
+| `missing` | One short relevant Persian question for an incomplete report | 131 |
+| `backpack` | Ask about a distinctive detail of the black backpack left on the rear seat | 135 |
+| `corrected` | Keep the metal strap, broken buckle and rear seat. Navy supersedes black. | 178 |
+| `uncertain` | Keep uncertainty about the earphones and their location | 138 |
+| `sufficient` | Avoid asking again for facts already supplied | 142 |
+
+### Output and limits
+
+The CLI emits a JSON report for the chosen synthetic example. Input estimates
+use the same builders as the services, including the system prompt, four
+tokens per message and three for reply priming. Only summaries have the
+180-token cap. Output estimates use the complete final text, or the validated
+summary serialized as compact JSON. The CLI times the provider scope and
+reports the first text delta and text chunk count for streams. It flushes
+provisional text to stderr as it arrives, withholding potential credential
+prefixes across chunk boundaries. Only a successful stream includes the joined
+result in the final JSON on stdout. An interrupted preview is incomplete.
+The production Chat stream continues to yield individual chunks.
+
+If the upstream response includes usage, the optional `on_usage` callback
+forwards only nonnegative integer prompt, completion and total token counts.
+Use a dedicated scope and a non-raising callback per evaluation. Missing
+usage is reported as null. These values may differ from project estimates.
+The script does not infer billing, pricing or model quality.
+
+Only final `message.content` or `delta.content` is consumed. Separate
+[reasoning metadata](https://docs.avalai.ir/fa/guides/reasoning), role-only
+deltas and usage-only chunks with empty choices are ignored as text.
+The provider requires a stop finish and, for streams, a final `[DONE]`
+event. Truncation fails closed. Strict summary parsing still requires exactly
+three valid fields. A well-formed response can still be factually incorrect.
+Offline HTTP fixtures verify these paths. Actual model quality, terminal SSE
+framing, optional usage and whether reasoning is separated from final content
+must be checked with authorized synthetic evaluations before rollout.
+If a model embeds reasoning in final text, do not enable it for users.
+
+Run `backend/.venv/bin/python -m pytest -q tests/backend/ai/test_avalai.py`
+from the repository root for offline coverage with fake credentials and
+HTTPX MockTransport. The tests block the real HTTP transport.
+
 ## Follow-up generation and Chat integration (10.4)
 
 `await generate_follow_up(context, provider, expected_case_id=authorized_case_id)` takes an authorized
