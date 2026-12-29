@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AppException
 from app.models.case import Case
 from app.models.message import Message
+from app.modules.events.service import record_event
 
-from .schemas import ChatStreamRequest
+from .schemas import ChatStreamRequest, PublicMessage
 
 
 async def _get_existing_message(
@@ -65,6 +66,12 @@ async def save_passenger_message(
     if case.status != "closed":
         message = await _insert_passenger_message(session, case.id, case.passenger_id, data)
         if message is not None:
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="message.created",
+                payload={"message": PublicMessage.model_validate(message).model_dump(mode="json")},
+            )
             return message, True
 
     existing_message = await _get_existing_message(session, case.id, case.passenger_id, data)

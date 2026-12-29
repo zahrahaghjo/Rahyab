@@ -7,7 +7,7 @@ import pytest_asyncio
 from sqlalchemy import func, select
 
 from app.core.config import settings
-from app.models import Case, ChatAttempt, Message
+from app.models import Case, ChatAttempt, Message, RealtimeEvent
 from app.modules.auth.security import create_access_token
 
 pytestmark = pytest.mark.asyncio
@@ -26,7 +26,12 @@ async def login(client, username):
 async def case_id(session_factory, accounts_and_trips):
     async with session_factory.begin() as session:
         connection = await session.connection()
-        for table in (Case.__table__, Message.__table__, ChatAttempt.__table__):
+        for table in (
+            Case.__table__,
+            Message.__table__,
+            ChatAttempt.__table__,
+            RealtimeEvent.__table__,
+        ):
             await connection.run_sync(table.create)
         case = Case(
             passenger_id=accounts_and_trips["passenger_a_id"],

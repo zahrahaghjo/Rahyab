@@ -54,6 +54,7 @@ These values differ from earlier contract drafts. Do not support both sets impli
 - Trips: `GET /trips`, `GET /trips/{trip_id}`
 - Cases: `POST /cases`, `GET /cases`, `GET /cases/{case_id}`, `POST /cases/{case_id}/claim`, `POST /cases/{case_id}/assign`, `PATCH /cases/{case_id}/status`, `GET /cases/{case_id}/history`
 - Messages: `GET /cases/{case_id}/messages`, `POST /cases/{case_id}/messages`, `POST /cases/{case_id}/chat/stream`, `POST /cases/{case_id}/internal-notes`, `POST /cases/{case_id}/chat/retry`
+- Events: `GET /events/stream`
 - Summaries: `POST /cases/{case_id}/summary`, `PATCH /cases/{case_id}/summary`, `POST /cases/{case_id}/summary/review`
 - Found items/reports: `POST /found-items`, `GET /found-items`, `GET /found-items/{item_id}`, `PATCH /found-items/{item_id}`, `GET /cases/{case_id}/matches`, `POST /found-reports/merge`
 - Reservations: `POST /reservations`, `GET /reservations/{reservation_id}`, `POST /reservations/{reservation_id}/cancel`, `POST /reservations/{reservation_id}/handover`
@@ -137,6 +138,104 @@ Events:
 - `error`: `{"code":"AI_PROVIDER_ERROR","message":"..."}`
 
 Only send `message_end` after the complete response is persisted. A disconnected/claimed stream must not be represented as a completed assistant reply. Internal notes never appear in passenger history.
+
+## Realtime event contract
+
+This is the shared contract for passenger/agent live updates. The SSE delivery
+route `GET /events/stream` is defined here for the next stage; the transactional
+outbox and publisher are implemented first.
+
+### Transport
+
+- Server-to-client stream: `GET /api/v1/events/stream?after=<sequence>` as
+  `text/event-stream`. Authentication uses the existing `rahyab_access_token`
+  cookie only; identity is never accepted from query parameters or event input.
+- The client sends its last processed `sequence` as `after` (or `Last-Event-ID`).
+  Events are at-least-once; clients deduplicate by `event_id` and apply in
+  `sequence` order.
+- A cursor outside the retained event window, or an authorization change,
+  requires the client to resynchronize through the normal REST endpoints.
+
+### Common envelope
+
+Every event has these fields:
+
+- `event_id`: stable UUID, unchanged on replay
+- `event_type`: one of the event types below
+- `case_id`: UUID of the case the event belongs to
+- `occurred_at`: ISO-8601 UTC timestamp
+- `sequence`: positive integer assigned by the outbox relay; strictly increasing
+- plus the event-specific fields below
+
+### Event types
+
+- `message.created`
+  - `message`: the persisted message. Public messages use the existing
+    passenger message shape (`id`, `role`, `content`, `stream_status`,
+    `created_at`, `client_message_id`, `can_retry`). Internal message events
+    also include `visibility: "internal"`.
+  - Current implementation records events for accepted passenger messages and
+    completed assistant replies. Internal events must use
+    `visibility="internal"` and must never be delivered to passengers.
+- `case.assignment_changed`
+  - `assigned_agent`: `{"id": UUID, "username": str}` or `null`
+  - `previous_assigned_agent_id`: UUID or `null`
+  - `revision`: integer case revision after the change
+- `case.status_changed`
+  - `status`: current case status value
+  - `revision`: integer case revision after the change
+
+### Persistence, ordering, and delivery
+
+- Events are written with `record_event(session, case_id=..., event_type=...,
+  payload=..., visibility="public"|"internal")` inside the same database
+  transaction as the domain change. Do not call it after commit or outside a
+  transaction; a rollback must also remove the event.
+- The outbox relay (`app.modules.events.service.relay_forever`, started by the
+  app lifespan) assigns monotonic `sequence` values to committed unpublished
+  rows and marks them published. Failed relay attempts leave rows unpublished
+  and are retried. Publishing a row never duplicates the domain change.
+- The relay runs at `event_relay_interval_seconds` (default `0.25`); a single
+  advisory lock serializes relay workers on PostgreSQL. Delivery is
+  at-least-once with stable `event_id`; ordering is guaranteed by `sequence`.
+- Idempotent API replays that return an existing record must not record a new
+  event. Record an event only when new state or a new message is persisted.
+
+### Role visibility
+
+- Passengers receive only events for cases they own and only `visibility="public"`
+  events. Internal notes and internal messages must never reach them.
+- Agents receive events for cases they are authorized to access (the support
+  task defines that rule) and may receive `visibility="internal"` events.
+- `case.assignment_changed` and `case.status_changed` are public events.
+
+### Support task integration requirements
+
+The Support Dashboard & Case Handling task must:
+
+1. Record `case.assignment_changed` in the same transaction as claim,
+   reassign, or unassign, after updating `assigned_agent_id`,
+   `assignment_version`, status, history, and `revision`. Include the new
+   `assigned_agent` (`{id, username}` or `null`), the previous agent ID, and
+   the new `revision`.
+2. Record `case.status_changed` in the same transaction as each status
+   transition, including the new status and `revision`.
+3. Record `message.created` for agent replies (`visibility="public"`) and
+   internal notes (`visibility="internal"`) after flushing the message so its
+   ID and `created_at` are populated. Public message payloads use the existing
+   message shape; internal message payloads add `visibility: "internal"`.
+4. Increment `case.revision` in the same transaction for every assignment or
+   status change and return it in case responses.
+5. Write no event when a request is rejected, rolled back, or is an idempotent
+   replay returning existing state.
+6. Avoid creating a second event table or event bus; import `record_event`
+   from `app.modules.events.service` and run migration
+   `c4d9e7f2a1b6_add_realtime_events_outbox.py`.
+7. Define and share the agent-case access rule used for event filtering
+   (which agents may see which cases and internal events).
+8. Keep agent chat drafts in local component state (not derived from server
+   message lists) so realtime updates and reconnects cannot clear them, and
+   share the agent reply/internal-note response shapes with the realtime task.
 
 ## Required invariants
 
