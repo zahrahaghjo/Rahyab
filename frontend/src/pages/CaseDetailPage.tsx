@@ -10,7 +10,6 @@ import { Link, useParams } from 'react-router-dom';
 import { useGetCaseByIdQuery } from '../api/casesApi';
 import { BackLink } from '../components/common/BackLink';
 import { Badge } from '../components/common/Badge';
-import { Button } from '../components/common/Button';
 import { buttonClassName } from '../components/common/buttonStyles';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
@@ -26,6 +25,7 @@ export function CaseDetailPage() {
   const {
     data: caseItem,
     isLoading,
+    isFetching,
     isError,
     error,
     refetch,
@@ -78,11 +78,8 @@ export function CaseDetailPage() {
         <ErrorState
           title="بارگذاری پرونده ناموفق بود"
           message="دریافت اطلاعات پرونده با خطا مواجه شد."
-          action={
-            <Button variant="secondary" onClick={() => void refetch()}>
-              تلاش دوباره
-            </Button>
-          }
+          onRetry={() => void refetch()}
+          isRetrying={isFetching}
         />
       </section>
     );

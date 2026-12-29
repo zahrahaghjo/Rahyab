@@ -24,7 +24,7 @@ import { TripsEmptyIllustration } from '../features/trips';
 import { formatDateTime } from '../utils/formatDate';
 
 export function TripsPage() {
-  const { data, isLoading, isError, refetch } = useGetTripsQuery({
+  const { data, isLoading, isFetching, isError, refetch } = useGetTripsQuery({
     page: 1,
     page_size: 100,
   });
@@ -159,11 +159,8 @@ export function TripsPage() {
         <ErrorState
           title="بارگذاری سفرها ناموفق بود"
           message="دریافت فهرست سفرها با خطا مواجه شد."
-          action={
-            <Button variant="secondary" onClick={() => void refetch()}>
-              تلاش دوباره
-            </Button>
-          }
+          onRetry={() => void refetch()}
+          isRetrying={isFetching}
         />
       ) : !trips.length ? (
         <EmptyState

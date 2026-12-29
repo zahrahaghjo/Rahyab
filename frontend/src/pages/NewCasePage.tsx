@@ -66,6 +66,7 @@ export function NewCasePage() {
   const {
     data: tripsData,
     isLoading: tripsLoading,
+    isFetching: tripsFetching,
     isError: tripsError,
     refetch,
   } = useGetTripsQuery({ page: 1, page_size: 100 });
@@ -125,11 +126,8 @@ export function NewCasePage() {
         <ErrorState
           title="بارگذاری سفرها ناموفق بود"
           message="دریافت فهرست سفرها با خطا مواجه شد."
-          action={
-            <Button variant="secondary" onClick={() => void refetch()}>
-              تلاش دوباره
-            </Button>
-          }
+          onRetry={() => void refetch()}
+          isRetrying={tripsFetching}
         />
       </section>
     );
