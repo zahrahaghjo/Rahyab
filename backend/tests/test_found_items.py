@@ -103,6 +103,18 @@ async def test_search_filter_update_and_matching_explanation(
     assert updated.json()["description"] == "Blue backpack"
     assert updated.json()["reports"][0]["description"] == "Blue backpack"
     assert updated.json()["reports"][0]["location"] == "Front seat"
+    report_id = updated.json()["reports"][0]["id"]
+    report_update = await client.patch(
+        f"/api/v1/found-reports/{report_id}",
+        json={"description": "Blue canvas backpack"},
+    )
+    assert report_update.status_code == 200
+    assert report_update.json()["tracking_code"] == "F-912345"
+    report_search = await client.get(
+        "/api/v1/found-reports", params={"q": "Blue canvas backpack"}
+    )
+    assert report_search.status_code == 200
+    assert report_search.json()["total"] == 1
 
     matches = await client.get(f"/api/v1/cases/{case_id}/matches")
     assert matches.status_code == 200

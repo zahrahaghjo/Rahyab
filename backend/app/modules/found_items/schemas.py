@@ -71,6 +71,28 @@ class FoundItemCreatedResponse(BaseModel):
     found_report: FoundReportResponse
 
 
+class FoundReportUpdateRequest(BaseModel):
+    vehicle_id: UUID | None = None
+    item_type: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1)
+    location: str | None = Field(default=None, min_length=1, max_length=255)
+    found_at: datetime | None = None
+
+    @field_validator("item_type", "description", "location")
+    @classmethod
+    def report_text_not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Value cannot be blank")
+        return value.strip() if value is not None else None
+
+
+class FoundReportListResponse(BaseModel):
+    items: list[FoundReportResponse]
+    total: int
+    page: int
+    page_size: int
+
+
 class FoundItemListResponse(BaseModel):
     items: list[FoundItemResponse]
     total: int

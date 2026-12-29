@@ -14,6 +14,9 @@ from app.modules.found_items.schemas import (
     FoundItemListResponse,
     FoundItemResponse,
     FoundItemUpdateRequest,
+    FoundReportListResponse,
+    FoundReportResponse,
+    FoundReportUpdateRequest,
 )
 
 Agent = Annotated[User, Depends(require_roles("agent", "admin"))]
@@ -42,6 +45,25 @@ async def get_found_item(item_id: UUID, _: Agent, session: SessionDependency) ->
 @router.patch("/found-items/{item_id}", response_model=FoundItemResponse)
 async def update_found_item(item_id: UUID, body: FoundItemUpdateRequest, _: Agent, session: SessionDependency) -> FoundItemResponse:
     return await service.update(session, item_id, body)
+
+
+@router.get("/found-reports", response_model=FoundReportListResponse)
+async def list_found_reports(
+    _: Agent, session: SessionDependency, page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100), q: str | None = None,
+    item_type: str | None = None, vehicle_id: UUID | None = None, status: str | None = None,
+) -> FoundReportListResponse:
+    return await service.list_reports(
+        session, page=page, page_size=page_size, query=q,
+        item_type=item_type, vehicle_id=vehicle_id, status=status,
+    )
+
+
+@router.patch("/found-reports/{report_id}", response_model=FoundReportResponse)
+async def update_found_report(
+    report_id: UUID, body: FoundReportUpdateRequest, _: Agent, session: SessionDependency
+) -> FoundReportResponse:
+    return await service.update_report(session, report_id, body)
 
 
 @router.get("/cases/{case_id}/matches", response_model=CaseMatchesResponse)

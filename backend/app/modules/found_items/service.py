@@ -14,6 +14,9 @@ from app.modules.found_items.schemas import (
     FoundItemListResponse,
     FoundItemResponse,
     FoundItemUpdateRequest,
+    FoundReportListResponse,
+    FoundReportResponse,
+    FoundReportUpdateRequest,
     MatchReason,
 )
 
@@ -88,6 +91,41 @@ async def get_item(session: AsyncSession, item_id: UUID) -> FoundItemResponse:
     if item is None:
         raise AppException(404, "FOUND_ITEM_NOT_FOUND", "Found item not found")
     return _item_out(item)
+
+
+async def list_reports(
+    session: AsyncSession, *, page: int, page_size: int, query: str | None,
+    item_type: str | None, vehicle_id: UUID | None, status: str | None,
+) -> FoundReportListResponse:
+    stmt = select(FoundReport)
+    if query:
+        pattern = f"%{query.strip()}%"
+        stmt = stmt.where(or_(FoundReport.tracking_code.ilike(pattern), FoundReport.description.ilike(pattern)))
+    if item_type:
+        stmt = stmt.where(FoundReport.item_type.ilike(item_type.strip()))
+    if vehicle_id:
+        stmt = stmt.where(FoundReport.vehicle_id == vehicle_id)
+    if status:
+        stmt = stmt.where(FoundReport.status == status)
+    total = await session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    rows = await session.scalars(stmt.order_by(FoundReport.created_at.desc(), FoundReport.id).offset((page - 1) * page_size).limit(page_size))
+    return FoundReportListResponse(items=list(rows), total=total, page=page, page_size=page_size)
+
+
+async def update_report(
+    session: AsyncSession, report_id: UUID, body: FoundReportUpdateRequest
+) -> FoundReportResponse:
+    report = await session.scalar(select(FoundReport).where(FoundReport.id == report_id).with_for_update())
+    if report is None:
+        raise AppException(404, "FOUND_REPORT_NOT_FOUND", "Found report not found")
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("vehicle_id") and not await session.get(Vehicle, changes["vehicle_id"]):
+        raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
+    for key, value in changes.items():
+        setattr(report, key, value)
+    await session.commit()
+    await session.refresh(report)
+    return FoundReportResponse.model_validate(report)
 
 
 async def update(session: AsyncSession, item_id: UUID, body: FoundItemUpdateRequest) -> FoundItemResponse:

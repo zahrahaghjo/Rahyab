@@ -87,6 +87,7 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 - These endpoints are available only to authenticated agents/admins. `POST /found-items` accepts `vehicle_id` (nullable), `item_type`, `description`, `location`, `private_marker`, and `found_at`. It creates a physical item and a separate active driver report with a unique `F-######` tracking code and returns both IDs.
 - `GET /found-items` is paginated and supports `q` (description or tracking code), `item_type`, `vehicle_id`, and `status` filters. `GET /found-items/{item_id}` returns the item and its reports.
 - `PATCH /found-items/{item_id}` updates supplied item fields and synchronizes copied descriptive fields on its reports so searches and comparisons use current data.
+- `GET /found-reports` searches report tracking codes and descriptions and supports item-type, vehicle, and status filters. `PATCH /found-reports/{report_id}` updates that report without changing its tracking code or another report's details.
 - `GET /cases/{case_id}/matches` is restricted to the currently assigned agent. It returns candidate items, a deterministic score, and field-level reasons; unmatched candidates remain in the result with score zero.
 - `private_marker` is only returned by support-only found-item endpoints. It must not be included in passenger responses or AI/model inputs.
 
