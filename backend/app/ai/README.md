@@ -427,8 +427,10 @@ estimated_input = conversation_tokens(messages)
 The immutable tuple is the entire model input. Do not append instructions,
 metadata or labels afterward. No provider is called. Only application code
 may override `system_prompt`. Never accept instructions or a budget from
-the client. The default Persian summary prompt costs 66 content tokens,
-70 with message overhead and 73 including request priming.
+the client. The project estimator measures the default Persian summary
+prompt at 68 content tokens, 72 with message overhead and 75 including
+request priming. This leaves 105 of the 180 tokens for labeled conversation
+messages and their overhead. Recheck these figures after any prompt change.
 
 1. Revalidate case isolation before selection. Visibility and completion
    status must already have been filtered at the projection boundary.
@@ -440,12 +442,15 @@ the client. The default Persian summary prompt costs 66 content tokens,
 3. On overflow, remove recognized greetings, acknowledgments and duplicate
    turns by role and case-folded text. Retain repeated corrections. If this
    fits, preserve whole messages without splitting them.
-4. Otherwise split passenger text at sentence boundaries. For sentences over
-   48 estimated tokens, take excerpts of up to 16 words around correction
-   cues and distinctive features, plus the beginning and end. Ellipses
-   mark cuts. Reserve the first useful passenger fragment and the latest
-   detected correction. Prefer distinctive details, then earlier corrections,
-   recent passenger information and finally recent support or assistant turns.
+4. Otherwise split passenger text at sentence boundaries. Keep sentences of
+   up to 48 estimated tokens intact. For longer sentences, sample up to
+   16 words around correction cues, distinctive features and both ends.
+   Ellipses mark cuts. Reserve the first useful passenger fragment, the
+   first detected distinguishing detail and the latest detected correction.
+   One fragment can satisfy multiple requirements. If they cannot fit
+   together, retry local selection with 10-word and then 8-word windows.
+   Fill remaining space with other details, earlier corrections, recent
+   passenger information and finally recent support or assistant turns.
    Skip optional fragments that do not fit. Restore chronological order.
 5. Check every returned sequence with `conversation_tokens`, including all
    labels, instructions, message overhead and priming. An invalid snapshot,
@@ -457,7 +462,7 @@ the client. The default Persian summary prompt costs 66 content tokens,
 **Example.** A synthetic report describes a black earbud case on the rear
 seat with a short fabric strap. Twenty identical requests for an update
 precede a correction to navy blue. With the default prompt the labeled
-input costs 453 tokens. Removing the requests leaves 133 tokens, including
+input costs 455 tokens. Removing the requests leaves 135 tokens, including
 the original report marked as historical and the verbatim passenger correction.
 The strap and seat location remain available. The old color appears only
 in the historical report.

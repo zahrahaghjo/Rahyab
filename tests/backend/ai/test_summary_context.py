@@ -234,3 +234,43 @@ def test_overflow_preserves_a_report_across_several_sentences():
     assert "سگک بندش شکسته بود." in result[2].content
     assert "زیر صندلی بود" in result[-1].content
     assert conversation_tokens(result) <= 150
+
+
+def test_long_persian_report_shortens_excerpts_before_losing_the_mark():
+    report = (
+        "عینکم را گم کردم "
+        + "مسیرمان " * 250
+        + "روی قاب آرم خورشید داشت "
+        + "مسیرمان " * 200
+        + "رنگش را اشتباه گفتم شاید زیتونی بود"
+    )
+    context = passenger(report)
+    result = prepare(context)
+    assert result == prepare(context)
+    assert conversation_tokens(result) <= 180
+    assert "عینکم" in result[1].content
+    assert "روی قاب آرم خورشید داشت" in result[2].content
+    assert result[-1].content.endswith("رنگش را اشتباه گفتم شاید زیتونی بود")
+
+
+def test_separate_persian_detail_survives_later_updates_and_uncertain_correction():
+    context = passenger(
+        "جاکلیدی را روی صندلی دیدم.",
+        "روی حلقه نقش یک پرنده حک شده بود.",
+        "در واقع فکر کنم روی داشبورد بود.",
+        *(f"نتیجه پیگیری شماره {i} چه شد؟" for i in range(40)),
+        "محل را اشتباه گفتم، شاید در جیب در بوده باشد.",
+    )
+    result = prepare(context)
+    assert conversation_tokens(result) <= 180
+    assert "جاکلیدی" in result[1].content
+    assert "نقش یک پرنده حک شده بود." in result[2].content
+    assert result[-1].content == "[اصلاح مسافر] محل را اشتباه گفتم، شاید در جیب در بوده باشد."
+
+
+def test_insufficient_space_for_distinctive_detail_fails_without_dropping_it():
+    context = passenger("چمدان گم شد.", "روی دسته برچسب نارنجی بود.", "در واقع خاکستری بود.")
+    required = prepare(context)
+    assert len(required) == 4
+    with pytest.raises(AIContextError):
+        prepare(context, budget=conversation_tokens(required) - 1)
