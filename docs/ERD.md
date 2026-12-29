@@ -31,7 +31,7 @@ erDiagram
 - `users`: username, password hash, role, created time. Current roles are constrained to `passenger`, `agent`, `admin`.
 - `vehicles`: model and unique plate number.
 - `trips`: passenger, vehicle, optional driver name, start/end time.
-- `cases`: passenger, trip, optional assigned agent, item type, description, status, assignment version, timestamps.
+- `cases`: passenger, trip, optional assigned agent, unique tracking code, item type, description, status, assignment version, revision, timestamps.
 - `messages`: case, optional sender, role, visibility, content, optional client message ID, stream status, timestamp. Partial unique index on `(case_id, client_message_id)` when present.
 - `found_items`: optional vehicle, item type, description, location, private marker, status, found time.
 - `found_reports`: unique tracking code, physical item, optional vehicle, copied report details, status, optional self-reference to merged report.
@@ -47,13 +47,12 @@ erDiagram
 - Internal messages are represented by `visibility='internal'` and must be authored by an agent according to current check constraints.
 - Deletion is restricted for historical business records in the current foreign keys; preserve auditability.
 
-## Recommended schema work
+## Schema notes and remaining work
 
-1. Add a case tracking code if support search must use a public case code; no such field currently exists.
-2. Add a monotonic general case `revision`; existing `assignment_version` covers assignment changes only.
-3. Define canonical physical-item resolution for merged reports, with cycle prevention and alias lookup.
-4. Chat branch revision `348cbd27df02` adds `chat_attempts`. Its primary key references the assistant reply. The unique source references the passenger question for initial generation, or the interrupted assistant reply for a retry. Each attempt retains the original question and assignment version. The reply row owns stream status. Review this forward migration with the lead before shared deployment.
-5. Define retention/uniqueness for idempotency keys on reservation, cancellation, handover, and merge operations.
-6. Decide whether a case may retain historical reservations after cancellation; the current schema allows this and restricts only active rows.
+- Migration `9c2f7a41d6b8` adds the unique `cases.tracking_code` and non-negative general `cases.revision`. Existing `assignment_version` still covers assignment changes. Case `description` remains for creation/read responses, while the initial public passenger message is the conversation record.
+- Define canonical physical-item resolution for merged reports, with cycle prevention and alias lookup.
+- Chat branch revision `348cbd27df02` adds `chat_attempts`. Its primary key references the assistant reply. The unique source references the passenger question for initial generation, or the interrupted assistant reply for a retry. Each attempt retains the original question and assignment version. The reply row owns stream status. Review this forward migration with the lead before shared deployment.
+- Define retention/uniqueness for idempotency keys on reservation, cancellation, handover, and merge operations.
+- Decide whether a case may retain historical reservations after cancellation; the current schema allows this and restricts only active rows.
 
 Review `API_CONTRACT.md` before changing field names or enum values.
