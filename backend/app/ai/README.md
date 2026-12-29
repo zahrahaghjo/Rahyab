@@ -1,7 +1,7 @@
 # AI providers and follow-up generation (Trello 10.1–10.7, 10.9–10.10 and 10.18)
 
 This package defines the boundary for passenger follow-up questions and support
-summaries. The module implements provider selection and both follow-up generation modes.
+summaries. The module implements provider selection, both follow-up modes and structured summary generation.
 The diagram shows planned integration with other modules.
 
 ```mermaid
@@ -475,14 +475,92 @@ A single oversized word may be impossible to retain. Upstream authorization
 and free-text privacy checks remain necessary. No summary, persistence or
 version handling is implemented by this builder.
 
-## Support summaries
+## Structured support summaries (10.8 Phase A)
 
-The planned summary service restricts access to authorized support staff.
-`SummaryResult` contains item specifications, missing or ambiguous information
-and one suggested question. Keep chat history available on provider failure.
+`generate_summary` in [summarization.py](summarization.py) returns a validated
+`SummaryResult` for support review. The caller owns the provider and authorizes
+the support user for this specific case. A `ConversationContext` alone cannot
+establish permission or prove that a message was public.
 
-Preserve an early distinguishing detail and the latest correction during
-selection, then check the complete input against the budget described above.
+Follow the [case isolation checklist](#case-isolation-and-chat-checklist-1018).
+Read ordered, public rows for the authorized case, preserving each original
+case UUID, role, visibility, stream status and content. Exclude notes, events,
+unfinished assistant replies, driver and found-item data, credentials and
+unnecessary personal data at the source. Never relabel rows with a supplied UUID.
+Filter sensitive free text upstream. Release the database connection before
+generation and pass the independently authorized UUID at both boundaries.
+
+```python
+from app.ai.context import build_case_context
+from app.ai.summarization import generate_summary
+
+
+async def draft_summary(authorized_case_id, ordered_rows, provider):
+    context = build_case_context(ordered_rows, expected_case_id=authorized_case_id)
+    return await generate_summary(context, provider, expected_case_id=authorized_case_id)
+```
+
+### Input budget and example
+
+The service supplies its trusted `SUMMARY_JSON_PROMPT` to
+`build_summary_messages` in place of the general 10.10 prompt. This includes
+all format instructions before selection. The estimator counts 109 content
+tokens + 4 message overhead + 3 request priming = **116**, leaving 64 for
+labeled turns and their overhead. The service rechecks the exact immutable
+tuple against 180 before starting attempts. No additional messages are appended.
+
+Synthetic Persian passenger turns from the offline acceptance test
+
+```text
+کیف مشکی با بند راه‌راه جا ماند.
+رنگش را اشتباه گفتم، سرمه‌ای بود. شاید روی صندلی عقب باشد.
+```
+
+The historical report costs 20 and the correction costs 28 including labels
+and overhead. Total input is **164**. The same two turns survive 100 intervening
+routine follow-up requests in this test. The recording provider supplies this
+example response.
+
+```json
+{
+  "item_specifications": "کیف سرمه‌ای با بند راه‌راه، احتمالاً روی صندلی عقب.",
+  "missing_information": "جنس کیف مشخص نیست.",
+  "suggested_question": "جنس کیف چه بود؟"
+}
+```
+
+The prompt requests concise Persian, the latest correction alongside distinctive
+features, uncertainty and one new question about a remaining gap. When the report
+is complete, the prompt asks for the same nonempty “no need” statement in both
+remaining fields. This keeps all three fields present without inventing a gap.
+
+### Validation, failures and offline checks
+
+- Invalid, mixed-case, empty or unfit input raises `AIContextError` before any
+  attempt. Long excerpts and unrecognized corrections have the limits above.
+- Each attempt awaits `provider.complete(messages)`. Pass an optional
+  `RetryPolicy(on_attempt=...)` for per-request counting. Only eligible safe
+  pre-transmission failures use the bounded retry policy. Provider errors
+  retain their category and cancellation propagates through reads and delays.
+- Parse one JSON object with unique keys and exactly three nonblank string
+  fields. Reject fences, extra prose, multiple objects and more than one
+  Persian or ASCII question mark in the suggestion. Malformed output raises
+  `AIInvalidResponseError` without retry or raw decoder details. Keep prompts,
+  model output, exception locals and credentials out of logs.
+- Run `pytest tests/backend/ai/test_summarization.py` from the repository root.
+  Tests inject deterministic recording providers without keys or network calls.
+  The generic `MockProvider.complete()` still returns plain follow-up text and
+  will fail JSON validation. Inject a structured fixture for offline summaries.
+- Offline tests verify selection, isolation and parsing. They cannot establish
+  Persian fluency, factual accuracy, resistance to malicious instructions or
+  whether a question is useful and unanswered. Review real outputs separately.
+
+### Future API integration
+
+Phase B needs support role and assignment policy, authenticated routes,
+request and response contracts, and a mapping to the summary storage model.
+Keep history available on failure. Confirm which public message changes
+advance the case revision before relying on it for freshness.
 
 Capture the public chat revision and summary version before generation. Recheck
 both in a short write transaction. Discard delayed results after edits or review.
