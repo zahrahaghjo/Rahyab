@@ -15,11 +15,24 @@ import { EmptyState } from '../components/common/EmptyState';
 import { PageHeader } from '../components/common/PageHeader';
 import { getMockCase, TrackingCode, caseStatusMeta } from '../features/cases';
 import { ChatThread } from '../features/chat';
+import { lazy, Suspense } from 'react';
 import { formatDateTime } from '../utils/formatDate';
+
+const PassengerChat = lazy(async () => ({
+  default: (await import('../features/chat/LiveChat')).PassengerChat,
+}));
 
 export function CaseDetailPage() {
   const { caseId } = useParams();
   const caseItem = getMockCase(caseId);
+
+  if (caseId && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(caseId)) {
+    return (
+      <Suspense fallback={<p>در حال باز کردن گفت‌وگو…</p>}>
+        <PassengerChat key={caseId} caseId={caseId} />
+      </Suspense>
+    );
+  }
 
   if (!caseItem) {
     return (
