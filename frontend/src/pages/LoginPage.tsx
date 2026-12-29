@@ -4,8 +4,9 @@ import wordmark from '../assets/rahyab-wordmark-ink.svg';
 import { Card } from '../components/common/Card';
 import { LoadingState } from '../components/common/LoadingState';
 import { LoginForm, LoginIllustration, useAuth } from '../features/auth';
+import type { UserRole } from '../features/auth';
 
-function getRedirectPath(state: unknown): string {
+function getRedirectPath(state: unknown, role?: UserRole): string {
   if (typeof state === 'object' && state !== null && 'from' in state) {
     const from = (state as { from?: unknown }).from;
     if (
@@ -17,13 +18,13 @@ function getRedirectPath(state: unknown): string {
       return from;
     }
   }
-  return '/trips';
+  return role === 'agent' ? '/agent' : '/trips';
 }
 
 export function LoginPage() {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
   const location = useLocation();
-  const redirectTo = getRedirectPath(location.state);
+  const redirectTo = getRedirectPath(location.state, user?.role);
 
   if (status === 'checking') {
     return (
