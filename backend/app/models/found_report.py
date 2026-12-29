@@ -3,9 +3,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import (
-    CheckConstraint,DateTime,ForeignKey,String,Text,Uuid,func,
-)
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -54,6 +52,14 @@ class FoundReport(Base):
         Uuid(as_uuid=True),
         ForeignKey("found_reports.id", ondelete="RESTRICT"), nullable=True)
 
+    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    merged_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+
+    merge_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(), nullable=False)
@@ -68,8 +74,8 @@ class FoundReport(Base):
             name="ck_found_reports_no_self_merge",
         ),
         CheckConstraint(
-            "(status = 'merged' AND merged_into_id IS NOT NULL) "
-            "OR (status = 'active' AND merged_into_id IS NULL)",
+            "(status = 'merged' AND merged_into_id IS NOT NULL AND merged_at IS NOT NULL) "
+            "OR (status = 'active' AND merged_into_id IS NULL AND merged_at IS NULL)",
             name="ck_found_reports_merge_consistency",
         ),
     )

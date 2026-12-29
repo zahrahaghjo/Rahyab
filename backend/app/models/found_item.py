@@ -31,6 +31,13 @@ class FoundItem(Base):
         index=True,
     )
 
+    merged_into_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("found_items.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
     item_type: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
@@ -75,5 +82,9 @@ class FoundItem(Base):
         CheckConstraint(
             "status IN ('free', 'reserved', 'delivered')",
             name="ck_found_items_status",
+        ),
+        CheckConstraint(
+            "merged_into_item_id IS NULL OR merged_into_item_id != id",
+            name="ck_found_items_no_self_merge",
         ),
     )

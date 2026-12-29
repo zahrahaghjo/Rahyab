@@ -4,8 +4,9 @@ from uuid import UUID
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import select
 
-from app.models import Case, FoundItem, FoundReport
+from app.models import Case, FoundItem, FoundReport, Reservation
 
 pytestmark = pytest.mark.asyncio
 
@@ -14,7 +15,7 @@ pytestmark = pytest.mark.asyncio
 async def found_item_tables(session_factory) -> None:
     async with session_factory() as session:
         connection = await session.connection()
-        for table in (Case.__table__, FoundItem.__table__, FoundReport.__table__):
+        for table in (Case.__table__, FoundItem.__table__, FoundReport.__table__, Reservation.__table__):
             await connection.run_sync(
                 lambda conn, current=table: current.create(conn, checkfirst=True)
             )
@@ -128,3 +129,95 @@ async def test_passenger_cannot_read_support_found_items(
     await _login(client, "passenger-a", "passenger-a-password")
     response = await client.get("/api/v1/found-items")
     assert response.status_code == 403
+
+
+async def test_merge_preserves_codes_and_one_shared_reservation_state(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    async with session_factory.begin() as session:
+        case = Case(
+            passenger_id=accounts_and_trips["passenger_a_id"],
+            trip_id=accounts_and_trips["passenger_a_shared_trip_id"],
+            assigned_agent_id=accounts_and_trips["agent_id"],
+            item_type="electronics", description="Earbud case",
+        )
+        items = [
+            FoundItem(vehicle_id=accounts_and_trips["shared_vehicle_id"], item_type="electronics", description="Earbud case", location="front", private_marker="blue mark", status="free", found_at=datetime.now(timezone.utc)),
+            FoundItem(vehicle_id=accounts_and_trips["shared_vehicle_id"], item_type="electronics", description="Earbud case", location="rear", private_marker="blue mark", status="free", found_at=datetime.now(timezone.utc)),
+        ]
+        session.add_all([case, *items])
+        await session.flush()
+        reports = [
+            FoundReport(tracking_code="F-710001", found_item_id=items[0].id, item_type="electronics", description="Earbud case", location="front", found_at=items[0].found_at, status="active"),
+            FoundReport(tracking_code="F-820001", found_item_id=items[1].id, item_type="electronics", description="Earbud case", location="rear", found_at=items[1].found_at, status="active"),
+        ]
+        session.add_all(reports)
+        await session.flush()
+        reservation = Reservation(found_item_id=items[1].id, found_report_id=reports[1].id, agent_id=accounts_and_trips["agent_id"], case_id=case.id, status="active", reason="Match confirmed")
+        session.add(reservation)
+
+    await _login(client, "agent-a", "agent-a-password")
+    response = await client.post(
+        "/api/v1/found-reports/merge",
+        json={"source_tracking_code": "F-710001", "target_tracking_code": "F-820001", "reason": "Private clue confirmed"},
+    )
+    assert response.status_code == 200, response.text
+    assert set(response.json()["tracking_codes"]) == {"F-710001", "F-820001"}
+    assert response.json()["item_status"] == "reserved"
+    replay = await client.post(
+        "/api/v1/found-reports/merge",
+        json={"source_tracking_code": "F-710001", "target_tracking_code": "F-820001", "reason": "Private clue confirmed"},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["merged"] is False
+    async with session_factory() as session:
+        current_reservation = await session.get(Reservation, reservation.id)
+        assert current_reservation.found_item_id == UUID(response.json()["canonical_found_item_id"])
+        assert current_reservation.status == "active"
+        source = await session.scalar(select(FoundReport).where(FoundReport.tracking_code == "F-710001"))
+        assert source.status == "merged"
+        assert source.merged_by_agent_id == accounts_and_trips["agent_id"]
+
+
+async def test_merge_rejects_two_active_reservations_without_partial_changes(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    async with session_factory.begin() as session:
+        cases = [
+            Case(passenger_id=accounts_and_trips["passenger_a_id"], trip_id=accounts_and_trips["passenger_a_shared_trip_id"], assigned_agent_id=accounts_and_trips["agent_id"], item_type="bag", description="Black bag"),
+            Case(passenger_id=accounts_and_trips["passenger_b_id"], trip_id=accounts_and_trips["passenger_b_shared_trip_id"], assigned_agent_id=accounts_and_trips["agent_id"], item_type="bag", description="Black bag"),
+        ]
+        items = [
+            FoundItem(item_type="bag", description="Black bag", location="front", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
+            FoundItem(item_type="bag", description="Black bag", location="rear", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
+        ]
+        session.add_all([*cases, *items])
+        await session.flush()
+        reports = [
+            FoundReport(tracking_code="F-710002", found_item_id=items[0].id, item_type="bag", description="Black bag", location="front", found_at=items[0].found_at, status="active"),
+            FoundReport(tracking_code="F-820002", found_item_id=items[1].id, item_type="bag", description="Black bag", location="rear", found_at=items[1].found_at, status="active"),
+        ]
+        session.add_all(reports)
+        await session.flush()
+        reservations = [
+            Reservation(found_item_id=items[0].id, found_report_id=reports[0].id, agent_id=accounts_and_trips["agent_id"], case_id=cases[0].id, status="active", reason="case A match"),
+            Reservation(found_item_id=items[1].id, found_report_id=reports[1].id, agent_id=accounts_and_trips["agent_id"], case_id=cases[1].id, status="active", reason="case B match"),
+        ]
+        session.add_all(reservations)
+
+    await _login(client, "agent-a", "agent-a-password")
+    response = await client.post(
+        "/api/v1/found-reports/merge",
+        json={"source_tracking_code": "F-710002", "target_tracking_code": "F-820002", "reason": "Potential duplicate"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "ACTIVE_RESERVATION_CONFLICT"
+    async with session_factory() as session:
+        source = await session.scalar(select(FoundReport).where(FoundReport.tracking_code == "F-710002"))
+        target = await session.scalar(select(FoundReport).where(FoundReport.tracking_code == "F-820002"))
+        assert source.status == target.status == "active"
+        assert source.found_item_id != target.found_item_id

@@ -17,6 +17,9 @@ from app.modules.found_items.schemas import (
     FoundReportListResponse,
     FoundReportResponse,
     FoundReportUpdateRequest,
+    MergeReportsRequest,
+    MergeReportsResponse,
+    DuplicateCandidatesResponse,
 )
 
 Agent = Annotated[User, Depends(require_roles("agent", "admin"))]
@@ -64,6 +67,16 @@ async def update_found_report(
     report_id: UUID, body: FoundReportUpdateRequest, _: Agent, session: SessionDependency
 ) -> FoundReportResponse:
     return await service.update_report(session, report_id, body)
+
+
+@router.post("/found-reports/merge", response_model=MergeReportsResponse)
+async def merge_reports(body: MergeReportsRequest, agent: Agent, session: SessionDependency) -> MergeReportsResponse:
+    return await service.merge_reports(session, agent.id, body)
+
+
+@router.get("/found-reports/{report_id}/duplicates", response_model=DuplicateCandidatesResponse)
+async def find_report_duplicates(report_id: UUID, _: Agent, session: SessionDependency) -> DuplicateCandidatesResponse:
+    return await service.duplicate_candidates(session, report_id)
 
 
 @router.get("/cases/{case_id}/matches", response_model=CaseMatchesResponse)
