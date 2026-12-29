@@ -3,7 +3,6 @@ import {
   BusFront,
   CalendarClock,
   Check,
-  ChevronDown,
   Lightbulb,
   UserRound,
 } from 'lucide-react';
@@ -21,7 +20,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import { ErrorState } from '../components/common/ErrorState';
 import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
-import { itemTypes } from '../features/cases';
+import { ItemTypeSelect } from '../features/cases';
 import type { ItemType } from '../features/cases';
 import { formatDateTime } from '../utils/formatDate';
 
@@ -185,28 +184,11 @@ export function NewCasePage() {
               >
                 نوع شیء
               </label>
-              <div className="relative">
-                <select
-                  id="item_type"
-                  value={itemType}
-                  disabled={isCreating}
-                  onChange={(event) =>
-                    setItemType(event.target.value as ItemType)
-                  }
-                  className="min-h-12 w-full cursor-pointer appearance-none rounded-xl border border-line bg-surface px-4 py-3 pl-10 text-sm text-ink transition-colors hover:border-brand/40 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {itemTypes.map((type) => (
-                    <option key={type.value} value={type.value}>
-                      {type.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={18}
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-                  aria-hidden="true"
-                />
-              </div>
+              <ItemTypeSelect
+                value={itemType}
+                onChange={setItemType}
+                disabled={isCreating}
+              />
             </div>
 
             <div>

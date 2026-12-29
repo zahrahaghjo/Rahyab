@@ -131,7 +131,7 @@ Temporary local test account:
 - Password: `test-passenger-password`
 - Role: `passenger`
 
-The seed is idempotent and resets the temporary account's password and role when run again. The full seed (two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case) is still not implemented.
+The seed is idempotent and resets the temporary account's password and role when run again. It also seeds one vehicle and two sample trips for `test-passenger`: one completed trip and one active trip. The full seed (two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case) is still not implemented.
 
 ## Architecture
 
