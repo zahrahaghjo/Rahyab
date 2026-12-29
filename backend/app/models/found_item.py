@@ -1,14 +1,18 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
     DateTime,ForeignKey,String,Text,Uuid,func)
 
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
+
+if TYPE_CHECKING:
+    from app.models.found_report import FoundReport
 
 
 class FoundItem(Base):
@@ -23,6 +27,13 @@ class FoundItem(Base):
     vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("vehicles.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
+    merged_into_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("found_items.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )
@@ -65,9 +76,15 @@ class FoundItem(Base):
         nullable=False,
     )
 
+    reports: Mapped[list["FoundReport"]] = relationship(back_populates="found_item")
+
     __table_args__ = (
         CheckConstraint(
             "status IN ('free', 'reserved', 'delivered')",
             name="ck_found_items_status",
+        ),
+        CheckConstraint(
+            "merged_into_item_id IS NULL OR merged_into_item_id != id",
+            name="ck_found_items_no_self_merge",
         ),
     )

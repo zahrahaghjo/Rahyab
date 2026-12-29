@@ -34,8 +34,8 @@ erDiagram
 - `trips`: passenger, vehicle, optional driver name, start/end time.
 - `cases`: passenger, trip, optional assigned agent, unique tracking code, item type, description, status, assignment version, revision, timestamps.
 - `messages`: case, optional sender, role, visibility, content, optional client message ID, stream status, timestamp. Partial unique index on `(case_id, client_message_id)` when present.
-- `found_items`: optional vehicle, item type, description, location, private marker, status, found time.
-- `found_reports`: unique tracking code, physical item, optional vehicle, copied report details, status, optional self-reference to merged report.
+- `found_items`: optional vehicle, item type, description, location, private marker, status, found time, optional canonical-item reference for merged aliases.
+- `found_reports`: unique tracking code, physical item, optional vehicle, copied report details, status, optional self-reference to merged report, merge actor/reason/time.
 - `reservations`: physical item, optional report, agent, case, status, reason, cancellation reason, lifecycle timestamps. Partial unique indexes permit one active reservation per item and per case.
 - `case_history`: case, optional reservation, actor, previous/new agent, event, optional idempotency key, reason, timestamp. Partial unique key per case when supplied.
 - `case_summaries`: case, creator/reviewer, content, suggested question, source message count, version, status, review and timestamps.
@@ -45,6 +45,7 @@ erDiagram
 - A case belongs to one passenger and one trip. Enforce that the trip belongs to the case passenger in service logic or with an appropriate schema design; separate foreign keys alone do not guarantee it.
 - A reservation points to one physical item and one case. The current schema's uniqueness indexes enforce at most one active reservation per item and per case.
 - Reports have unique tracking codes and point to a physical item. The current self-reference tracks a merged report but does not by itself canonicalize all aliases or prevent merge cycles.
+- Merge operation locks report/item rows in stable order, preserves every tracking code, re-points reports from the source item to the canonical item, transfers a single active reservation, and rejects conflicting active reservations.
 - Internal messages are represented by `visibility='internal'` and must be authored by an agent according to current check constraints.
 - Deletion is restricted for historical business records in the current foreign keys; preserve auditability.
 
