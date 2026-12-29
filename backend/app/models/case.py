@@ -7,11 +7,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -58,6 +60,11 @@ class Case(Base):
         nullable=False,
         index=True,
         default=generate_tracking_code,
+    )
+
+    client_message_id: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
     )
 
     item_type: Mapped[str] = mapped_column(
@@ -116,5 +123,12 @@ class Case(Base):
         CheckConstraint(
             "revision >= 0",
             name="ck_cases_revision_non_negative",
+        ),
+        Index(
+            "uq_cases_passenger_client_message",
+            "passenger_id",
+            "client_message_id",
+            unique=True,
+            postgresql_where=text("client_message_id IS NOT NULL"),
         ),
     )

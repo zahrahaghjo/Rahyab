@@ -2,12 +2,22 @@ export type MessageRole = 'passenger' | 'agent' | 'assistant' | 'system';
 
 export type MessageVisibility = 'public' | 'internal';
 
+export type MessageStreamStatus =
+  'streaming' | 'completed' | 'cancelled' | 'failed';
+
 export interface CaseMessage {
   id: string;
-  case_id: string;
   role: MessageRole;
-  visibility: MessageVisibility;
-  sender_name: string;
   content: string;
+  stream_status: MessageStreamStatus;
   created_at: string;
+  client_message_id: string | null;
+  can_retry: boolean;
+}
+
+export interface MessageListResponse {
+  items: CaseMessage[];
+  total: number;
+  page: number;
+  page_size: number;
 }

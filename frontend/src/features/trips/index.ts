@@ -1,2 +1,2 @@
-export { getMockTrip, mockTrips } from './mock';
+export { TripsEmptyIllustration } from './TripsEmptyIllustration';
 export type { Trip, Vehicle } from './types';

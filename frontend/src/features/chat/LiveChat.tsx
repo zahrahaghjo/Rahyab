@@ -10,8 +10,8 @@ const labels = {
   system: 'سامانه',
 };
 
-export function LiveChat({ caseId, token }: { caseId: string; token: string }) {
-  const api = useMemo(() => chatApi(caseId, token), [caseId, token]);
+export function LiveChat({ caseId }: { caseId: string }) {
+  const api = useMemo(() => chatApi(caseId), [caseId]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
@@ -221,35 +221,5 @@ export function LiveChat({ caseId, token }: { caseId: string; token: string }) {
 }
 
 export function PassengerChat({ caseId }: { caseId: string }) {
-  const [token, setToken] = useState('');
-  if (token)
-    return (
-      <>
-        <button className="mb-3 text-sm underline" onClick={() => setToken('')}>
-          خروج از چت
-        </button>
-        <LiveChat token={token} caseId={caseId} />
-      </>
-    );
-  return (
-    <form
-      className="mx-auto flex max-w-lg flex-col gap-4 rounded-2xl bg-surface p-6"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setToken(String(new FormData(e.currentTarget).get('token')).trim());
-      }}
-    >
-      <label htmlFor="chat-token">توکن ورود مسافر</label>
-      <input
-        id="chat-token"
-        className="rounded-xl border border-line p-3"
-        name="token"
-        type="password"
-        dir="ltr"
-        autoComplete="off"
-        required
-      />
-      <Button type="submit">ورود به گفت‌وگو</Button>
-    </form>
-  );
+  return <LiveChat caseId={caseId} />;
 }
