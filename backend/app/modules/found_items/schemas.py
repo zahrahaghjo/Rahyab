@@ -57,6 +57,7 @@ class FoundReportResponse(BaseModel):
     id: UUID
     tracking_code: str
     found_item_id: UUID
+    item_status: str
     vehicle_id: UUID | None
     item_type: str
     description: str
@@ -93,16 +94,48 @@ class FoundReportListResponse(BaseModel):
     page_size: int
 
 
-class FoundItemListResponse(BaseModel):
-    items: list[FoundItemResponse]
-    total: int
-    page: int
-    page_size: int
+class MergeReportsRequest(BaseModel):
+    source_tracking_code: str = Field(min_length=1, max_length=50)
+    target_tracking_code: str = Field(min_length=1, max_length=50)
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("source_tracking_code", "target_tracking_code", "reason")
+    @classmethod
+    def required_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Value cannot be blank")
+        return value.strip()
+
+
+class MergeReportsResponse(BaseModel):
+    canonical_found_item_id: UUID
+    canonical_tracking_code: str
+    tracking_codes: list[str]
+    item_status: str
+    merged: bool
 
 
 class MatchReason(BaseModel):
     field: str
     message: str
+
+
+class DuplicateCandidate(BaseModel):
+    report: FoundReportResponse
+    score: int
+    reasons: list[MatchReason]
+
+
+class DuplicateCandidatesResponse(BaseModel):
+    source_report: FoundReportResponse
+    candidates: list[DuplicateCandidate]
+
+
+class FoundItemListResponse(BaseModel):
+    items: list[FoundItemResponse]
+    total: int
+    page: int
+    page_size: int
 
 
 class CaseMatchResponse(BaseModel):
