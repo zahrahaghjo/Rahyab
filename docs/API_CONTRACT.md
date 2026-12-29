@@ -105,7 +105,7 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 
-## Passenger chat integration
+## Passenger and support chat integration
 
 Apply Alembic revision `348cbd27df02`. All three routes use the Auth and trips
 cookie flow above. Log in using `POST /auth/login` with a passenger account.
@@ -123,6 +123,26 @@ Retry once the service is available.
   history (page starts at 1, page_size 1–100, default 10). Each item contains
   `id`, `role`, `created_at`, `content`, nullable `client_message_id`,
   `stream_status` and `can_retry`. Internal notes are excluded.
+- POST `/cases/{case_id}/messages` is agent-only and accepts
+  `{"content":"We are checking the report","client_message_id":"<UUID>"}`.
+  Only the case's currently assigned agent may send a public reply, and only
+  while the case is `in_progress`. The reply is stored as a public `agent`
+  message with `stream_status=completed`; a repeated client ID with the same
+  sender, visibility, and content returns the original message. Reusing the ID
+  with different data returns 409 `CLIENT_MESSAGE_ID_CONFLICT`. Unassigned,
+  differently assigned, or missing cases return 404 `CASE_NOT_FOUND`; a closed
+  case returns 409 `CASE_CLOSED` and another non-active case returns
+  `CASE_NOT_ACTIVE`.
+- GET `/cases/{case_id}/internal-notes` is available to agents and admins and
+  returns only internal agent notes in an independent paginated envelope,
+  oldest-first, with `id`, `author_id`, `author_username`, `content`,
+  `created_at`, and nullable `client_message_id`. Missing cases return 404
+  `CASE_NOT_FOUND`. Passenger access returns 403 `FORBIDDEN`.
+- POST `/cases/{case_id}/internal-notes` is agent-only and accepts the same
+  `content` and `client_message_id` fields as an agent public reply. Only the
+  currently assigned agent may add a note while the case is `in_progress`.
+  Notes use `role=agent` and `visibility=internal` and are never returned by
+  public message history. Admins have read-only access to this endpoint group.
 - POST `/cases/{case_id}/chat/stream` with
   `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
   Reuse the UUID for a transport retry. A fresh UUID creates another question.

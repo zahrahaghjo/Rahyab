@@ -2,13 +2,15 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException
 from app.models.case import Case
 from app.models.message import Message
+from app.models.user import User
 
-from .schemas import ChatStreamRequest
+from .schemas import ChatStreamRequest, InternalNoteListResponse, InternalNoteResponse, MessageCreateRequest, PublicMessage
 
 
 async def _get_existing_message(
@@ -54,6 +56,199 @@ async def owned_case(
         )
 
     return case
+
+
+async def accessible_public_case(
+    session: AsyncSession, case_id: UUID, user: User
+) -> Case:
+    if user.role == "passenger":
+        return await owned_case(session, case_id, user.id, lock=False)
+    case = await session.scalar(select(Case).where(Case.id == case_id))
+    if case is None:
+        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+    return case
+
+
+async def _locked_assigned_case(
+    session: AsyncSession, case_id: UUID, agent_id: UUID
+) -> Case:
+    case = await session.scalar(
+        select(Case).where(Case.id == case_id).with_for_update()
+    )
+    if case is None or case.assigned_agent_id != agent_id:
+        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+    return case
+
+
+async def _existing_agent_message(
+    session: AsyncSession,
+    *,
+    case_id: UUID,
+    agent_id: UUID,
+    data: MessageCreateRequest,
+    visibility: str,
+) -> Message | None:
+    message = await session.scalar(
+        select(Message).where(
+            Message.case_id == case_id,
+            Message.client_message_id == str(data.client_message_id),
+        )
+    )
+    if message is None:
+        return None
+    if (
+        message.sender_id != agent_id
+        or message.role != "agent"
+        or message.visibility != visibility
+        or message.content != data.content
+    ):
+        raise AppException(
+            409,
+            "CLIENT_MESSAGE_ID_CONFLICT",
+            "Client message ID is already in use with different message data.",
+        )
+    return message
+
+
+async def _save_agent_message(
+    session: AsyncSession,
+    *,
+    case_id: UUID,
+    agent_id: UUID,
+    data: MessageCreateRequest,
+    visibility: str,
+) -> Message:
+    await session.rollback()
+    try:
+        case = await _locked_assigned_case(session, case_id, agent_id)
+        existing = await _existing_agent_message(
+            session,
+            case_id=case_id,
+            agent_id=agent_id,
+            data=data,
+            visibility=visibility,
+        )
+        if existing is not None:
+            return existing
+        if case.status == "closed":
+            raise AppException(409, "CASE_CLOSED", "Cannot add messages to a closed case")
+        if case.status != "in_progress":
+            raise AppException(409, "CASE_NOT_ACTIVE", "Case is not open for agent messages")
+
+        message = Message(
+            case_id=case_id,
+            sender_id=agent_id,
+            role="agent",
+            visibility=visibility,
+            content=data.content,
+            client_message_id=str(data.client_message_id),
+            stream_status="completed",
+        )
+        case.revision += 1
+        session.add(message)
+        await session.flush()
+        await session.refresh(message)
+        await session.commit()
+        return message
+    except IntegrityError:
+        await session.rollback()
+        raise AppException(
+            409,
+            "CLIENT_MESSAGE_ID_CONFLICT",
+            "Client message ID is already in use.",
+        ) from None
+    except Exception:
+        if session.in_transaction():
+            await session.rollback()
+        raise
+
+
+async def post_agent_message(
+    session: AsyncSession,
+    *,
+    case_id: UUID,
+    agent: User,
+    data: MessageCreateRequest,
+) -> PublicMessage:
+    agent_id = agent.id
+    message = await _save_agent_message(
+        session,
+        case_id=case_id,
+        agent_id=agent_id,
+        data=data,
+        visibility="public",
+    )
+    return PublicMessage.model_validate(message)
+
+
+async def add_internal_note(
+    session: AsyncSession,
+    *,
+    case_id: UUID,
+    agent: User,
+    data: MessageCreateRequest,
+) -> InternalNoteResponse:
+    agent_id = agent.id
+    agent_username = agent.username
+    message = await _save_agent_message(
+        session,
+        case_id=case_id,
+        agent_id=agent_id,
+        data=data,
+        visibility="internal",
+    )
+    return InternalNoteResponse(
+        id=message.id,
+        author_id=agent_id,
+        author_username=agent_username,
+        content=message.content,
+        created_at=message.created_at,
+        client_message_id=message.client_message_id,
+    )
+
+
+async def list_internal_notes(
+    session: AsyncSession,
+    *,
+    case_id: UUID,
+    page: int,
+    page_size: int,
+) -> InternalNoteListResponse:
+    case = await session.scalar(select(Case.id).where(Case.id == case_id))
+    if case is None:
+        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+    conditions = (
+        Message.case_id == case_id,
+        Message.visibility == "internal",
+        Message.role == "agent",
+    )
+    total = await session.scalar(
+        select(func.count()).select_from(Message).where(*conditions)
+    )
+    rows = await session.execute(
+        select(Message, User.username)
+        .join(User, Message.sender_id == User.id)
+        .where(*conditions)
+        .order_by(Message.created_at, Message.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return InternalNoteListResponse(
+        items=[
+            InternalNoteResponse(
+                id=message.id,
+                author_id=message.sender_id,
+                author_username=username,
+                content=message.content,
+                created_at=message.created_at,
+                client_message_id=message.client_message_id,
+            )
+            for message, username in rows.all()
+        ],
+        total=total or 0,
+        page=page,
+        page_size=page_size,
+    )
 
 
 async def save_passenger_message(
