@@ -1,7 +1,8 @@
-import { BusFront, FileText } from 'lucide-react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { BusFront, FileText, LogOut, UserRound } from 'lucide-react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
 import wordmark from '../../assets/rahyab-wordmark-ink.svg';
+import { useAuth } from '../../features/auth';
 
 const navItems = [
   { to: '/trips', label: 'سفرهای من', icon: BusFront },
@@ -9,13 +10,21 @@ const navItems = [
 ];
 
 export function AppLayout() {
+  const navigate = useNavigate();
+  const { user, logout, isLoggingOut } = useAuth();
+
+  async function handleLogout() {
+    await logout();
+    navigate('/login', { replace: true });
+  }
+
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-20 border-b border-line/70 bg-surface/80 backdrop-blur-xl">
-        <div className="mx-auto flex min-h-16 w-full max-w-5xl items-center justify-between gap-2 px-3 sm:px-4 md:px-6">
+        <div className="mx-auto grid min-h-16 w-full max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 sm:gap-4 sm:px-4 md:px-6">
           <NavLink
             to="/trips"
-            className="flex shrink-0 items-center gap-2 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
+            className="flex shrink-0 items-center justify-self-start gap-2 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
           >
             <img
               src="/favicon.svg"
@@ -27,7 +36,7 @@ export function AppLayout() {
 
           <nav
             aria-label="ناوبری اصلی"
-            className="flex items-center gap-1 sm:gap-2"
+            className="flex items-center justify-center gap-3 sm:gap-6"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -35,30 +44,68 @@ export function AppLayout() {
                 <NavLink
                   key={item.to}
                   to={item.to}
+                  aria-label={item.label}
                   className={({ isActive }) =>
-                    `group inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:px-3 sm:text-sm ${
-                      isActive ? 'text-brand' : 'text-muted hover:text-ink'
+                    `inline-flex min-h-11 min-w-11 items-center justify-center text-[13px] transition-colors sm:min-w-0 sm:px-0 sm:text-sm ${
+                      isActive
+                        ? 'font-semibold text-brand'
+                        : 'font-medium text-muted hover:text-ink'
                     }`
                   }
                 >
                   {({ isActive }) => (
                     <>
                       <Icon
-                        size={16}
+                        size={18}
                         aria-hidden="true"
-                        className={
-                          isActive
-                            ? 'text-brand'
-                            : 'text-muted transition-colors group-hover:text-ink'
-                        }
+                        className={`sm:hidden ${
+                          isActive ? 'text-brand' : 'text-muted'
+                        }`}
                       />
-                      <span>{item.label}</span>
+                      <span className="hidden sm:inline">{item.label}</span>
                     </>
                   )}
                 </NavLink>
               );
             })}
           </nav>
+
+          {user && (
+            <div className="flex items-center justify-self-end gap-2 sm:gap-3">
+              <span className="hidden items-center gap-1.5 sm:inline-flex">
+                <UserRound
+                  size={15}
+                  aria-hidden="true"
+                  className="text-muted"
+                />
+                <span
+                  dir="ltr"
+                  className="max-w-28 truncate font-latin text-xs font-medium text-ink"
+                >
+                  {user.username}
+                </span>
+              </span>
+              <div className="group relative">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={isLoggingOut}
+                  aria-label="خروج از حساب"
+                  aria-describedby="logout-tooltip"
+                  className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <LogOut size={18} aria-hidden="true" className="rotate-180" />
+                </button>
+                <span
+                  id="logout-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[11px] font-medium leading-none text-white opacity-0 shadow-card transition duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
+                >
+                  {isLoggingOut ? 'در حال خروج...' : 'خروج از حساب'}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
