@@ -6,15 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AppException
 from app.models.trip import Trip
 from app.models.vehicle import Vehicle
-from app.modules.trips.schemas import TripListResponse, TripResponse
+from app.modules.trips.schemas import TripListResponse, TripResponse, VehicleResponse
 
 
 def _trip_response(trip: Trip, vehicle: Vehicle) -> TripResponse:
     return TripResponse(
         id=trip.id,
-        vehicle_id=trip.vehicle_id,
-        vehicle_model=vehicle.model,
-        vehicle_plate_number=vehicle.plate_number,
+        vehicle=VehicleResponse.model_validate(vehicle),
+        driver_name=trip.driver_name,
         started_at=trip.started_at,
         ended_at=trip.ended_at,
     )

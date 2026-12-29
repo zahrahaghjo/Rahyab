@@ -27,9 +27,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [logoutRequest, logoutState] = useLogoutMutation();
 
   useEffect(() => {
+    // The /auth/me query only owns the initial session check. A login (or
+    // another auth transition) may resolve while that request is in flight.
+    // Do not let its stale result replace the newer auth state.
+    if (status !== 'checking') return;
+
     if (meQuery.isSuccess) dispatch(sessionResolved(meQuery.data));
     else if (meQuery.isError) dispatch(sessionResolved(null));
-  }, [dispatch, meQuery.data, meQuery.isError, meQuery.isSuccess]);
+  }, [dispatch, meQuery.data, meQuery.isError, meQuery.isSuccess, status]);
 
   useEffect(() => {
     return setUnauthorizedHandler(() => {

@@ -15,6 +15,10 @@ Read the relevant documents before changing code:
 
 If documentation and code disagree, report the discrepancy and coordinate contract changes. Do not silently introduce incompatible behavior.
 
+## Workflow
+
+- At the start of every task that changes files, follow the `git-flow` skill (`.agents/skills/git-flow/SKILL.md`): `git checkout develop`, `git pull`, then create a task branch per `docs/GIT_WORKFLOW.md` before editing.
+
 ## Stack and structure
 
 - Frontend: React, TypeScript, Vite, Tailwind CSS, RTK Query

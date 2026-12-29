@@ -79,16 +79,19 @@ async def accounts_and_trips(
         passenger_a_shared_trip = Trip(
             passenger_id=passenger_a.id,
             vehicle_id=shared_vehicle.id,
+            driver_name="Driver Shared",
             started_at=datetime(2025, 1, 1, 19, 24, tzinfo=timezone.utc),
         )
         passenger_b_shared_trip = Trip(
             passenger_id=passenger_b.id,
             vehicle_id=shared_vehicle.id,
+            driver_name="Driver Shared B",
             started_at=datetime(2025, 1, 1, 19, 51, tzinfo=timezone.utc),
         )
         passenger_a_other_trip = Trip(
             passenger_id=passenger_a.id,
             vehicle_id=other_vehicle.id,
+            driver_name="Driver Other",
             started_at=datetime(2025, 1, 2, 18, 0, tzinfo=timezone.utc),
         )
         passenger_b_other_trip = Trip(
@@ -113,4 +116,6 @@ async def accounts_and_trips(
             "passenger_a_shared_trip_id": passenger_a_shared_trip.id,
             "passenger_a_other_trip_id": passenger_a_other_trip.id,
             "passenger_b_shared_trip_id": passenger_b_shared_trip.id,
+            "shared_vehicle_id": shared_vehicle.id,
+            "other_vehicle_id": other_vehicle.id,
         }

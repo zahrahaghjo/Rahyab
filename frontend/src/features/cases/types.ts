@@ -1,7 +1,8 @@
+import type { Trip } from '../trips/types';
+
 export type CaseStatus =
   'ai_handling' | 'waiting_agent' | 'in_progress' | 'closed';
 
-// Temporary presentation values until the backend item_type vocabulary is agreed.
 export type ItemType =
   'bag' | 'documents' | 'electronics' | 'clothing' | 'other';
 
@@ -19,6 +20,25 @@ export interface CaseSummary {
   description: string;
   status: CaseStatus;
   assigned_operator: Operator | null;
+  revision: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface CaseDetail extends CaseSummary {
+  trip: Trip;
+}
+
+export interface CaseListResponse {
+  items: CaseSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface CreateCaseInput {
+  trip_id: string;
+  item_type: ItemType;
+  description: string;
+  client_message_id: string;
 }
