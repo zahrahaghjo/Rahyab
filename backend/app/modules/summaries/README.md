@@ -1,8 +1,8 @@
-# Support summaries — 10.8 Phase B.1 and 10.11
+# Support summaries — 10.8 B.1/B.2, 10.11 and 10.12
 
-This module creates and retrieves the first summary of an assigned case.
+This module generates, reads, edits and reviews a case summary and checks its source.
 All policies and HTTP shapes below are provisional. The GET route is a proposed
-contract extension. Both routes are mounted only in an isolated test app.
+contract extension. All four routes are mounted only in an isolated test app.
 
 ## Integration
 
@@ -26,9 +26,9 @@ The application already adds `/api/v1`. Tests use a fresh `create_app()` and
 
 ## Provisional API
 
-Both operations require a signed-in `agent` currently assigned to the case,
+All operations require a signed-in `agent` currently assigned to the case,
 with case status `in_progress`. There is no admin bypass. Send browser cookies
-with `credentials: "include"`. POST requires an allowed Origin. Successful
+with `credentials: "include"`. POST and PATCH require an allowed Origin. Successful
 responses use `Cache-Control: no-store`.
 
 ```http
@@ -60,6 +60,7 @@ Example response with synthetic mock data
   "source_message_count": 4,
   "version": 1,
   "status": "draft",
+  "is_stale": false,
   "created_at": "2026-12-29T10:00:00Z",
   "updated_at": "2026-12-29T10:00:00Z",
   "reviewed_at": null
@@ -73,7 +74,7 @@ Errors use the shared `error.code`, `error.message` and `error.details` envelope
 | 401 | UNAUTHORIZED |
 | 403 | CSRF_VALIDATION_FAILED, FORBIDDEN |
 | 404 | CASE_NOT_FOUND (also unassigned or assigned elsewhere), SUMMARY_NOT_FOUND |
-| 409 | SUMMARY_CASE_STATE, SUMMARY_ACCESS_CHANGED, SUMMARY_SOURCE_CHANGED, SUMMARY_ALREADY_EXISTS, SUMMARY_CONTEXT_UNAVAILABLE, SUMMARY_INCOMPATIBLE |
+| 409 | SUMMARY_VERSION_CONFLICT, SUMMARY_STALE, SUMMARY_NOT_EDITABLE, SUMMARY_CASE_STATE, SUMMARY_ACCESS_CHANGED, SUMMARY_SOURCE_CHANGED, SUMMARY_ALREADY_EXISTS, SUMMARY_CONTEXT_UNAVAILABLE, SUMMARY_INCOMPATIBLE |
 | 422 | VALIDATION_ERROR |
 | 503 | AI_TIMEOUT, AI_INVALID_RESPONSE, AI_PROVIDER_ERROR, SUMMARY_STORAGE_ERROR |
 
@@ -115,7 +116,7 @@ the version. Compatible legacy rows at 0 remain readable. Changing them requires
 a team-approved conversion. Multiple rows are ambiguous and remain untouched.
 
 Use the internal `service.update_draft` operation with the authenticated actor
-ID. No editing or review route is registered. `DraftUpdate` requires all three
+ID for a full replacement of draft text inside a caller-owned transaction. `DraftUpdate` requires all three
 validated text fields and a strict positive integer `expected_version`. Missing
 values, booleans, floats, strings, zero, negatives and extra fields are invalid.
 Only the text columns, the server-managed version and the existing automatic
@@ -170,38 +171,185 @@ summary returns SUMMARY_NOT_FOUND (404). Legacy zero, malformed or ambiguous
 rows return SUMMARY_INCOMPATIBLE (409). Non-drafts return SUMMARY_NOT_EDITABLE
 (409) for a matching positive version.
 
-### Integration boundaries
 
-- Future PATCH should merge allowed fields with the selected draft while
-  retaining the client's expected version. Review needs a separate authorized
-  transition with the same conditional increment and server-set reviewer data.
-- Case.revision tracks general case changes. Case.assignment_version tracks
-  handoffs. CaseSummary.version only protects the summary. Stale detection
-  (10.12) still needs a reliable public source indicator. For delayed generation
-  (10.17), capture the original summary ID and version before calling AI,
-  recheck source and assignment afterward, then use that original token.
-- This updates one row in place. It cannot reconstruct earlier text, identify
-  each editor or prove the exact source from a message count. The state machine
-  calls for prior versions or sufficient audit metadata. Agree with the lead
-  on history storage, source identity, legacy conversion and database constraints
-  before enabling public updates. All writers must honor the version predicate.
+## Editing and review (10.8 B.2)
 
-## Verification and remaining team decisions
+`PATCH /api/v1/cases/{case_id}/summary` accepts a strict positive integer
+`expected_version` and one or more of the three text fields. Example partial edit
 
-Run `pytest backend/tests/test_summary_versions.py backend/tests/test_summaries.py tests/backend/ai` with development
-dependencies and mock mode. SQLite exercises controlled overlapping requests.
-For actual competing writes, set `TEST_DATABASE_URL` to an isolated disposable
-PostgreSQL database using asyncpg and run `pytest backend/tests/test_summaries_postgres.py`.
-The fixture creates and drops its own random schema. Never use shared databases.
+```json
+{"expected_version":1,"item_specifications":"Blue bag with a metal strap"}
+```
 
-- Confirm assignment policy with Cases, storage and uniqueness with the lead,
-  and retrieval with the frontend owner before registration.
-- At PostgreSQL READ COMMITTED, cooperating writers serialize on the same case
-  lock. Two requests can still both call AI. There is no durable generation
-  key or unique case-summary constraint. Other writers must follow the lock
-  protocol, including Chat when changing message eligibility.
-- Confirm a reliable public history revision with Chat. This implementation
-  compares two snapshots and cannot detect every transient change. It does
-  not mark later changes stale after insertion.
-- Public editing, regeneration, review, immutable history, stale detection
-  (10.12) and delayed regeneration handling (10.17) require separate work.
+Omit unchanged fields. Null, empty or whitespace-only text, wrong types and
+extra keys (including status, IDs, timestamps and counts) return 422. The
+storage column for the question allows null but the existing response schema
+requires nonblank text. The service merges the supplied values into the
+validated current summary and reuses the Unicode serializer. Exact equality
+after authorization, version, state and freshness checks returns the current
+row at the time of the read without writing or advancing the version. An
+actual change returns a draft with the next version. The creator and original
+source count stay unchanged.
+
+`POST /api/v1/cases/{case_id}/summary/review` takes exactly two fields.
+Choose one of these alternatives for the edited draft.
+
+```json
+{"expected_version":2,"decision":"approved"}
+```
+
+```json
+{"expected_version":2,"decision":"rejected"}
+```
+
+Only fresh drafts may be edited, approved or rejected. Both mutations return
+200 and the full GET shape. Review sets the status, UTC review time and
+authenticated reviewer ID in the same versioned UPDATE. The reviewer can
+differ from the creator after reassignment. Neither ID is returned. There
+is no rejection reason column. Example after approval of the edited draft
+
+```json
+{
+  "id":"a9b70bb0-603f-49ff-944b-e04ca945accb",
+  "case_id":"4bb5e3b4-9c2b-47a8-88c9-7319b3412624",
+  "item_specifications":"Blue bag with a metal strap",
+  "missing_information":"جنس کیف مشخص نیست.",
+  "suggested_question":"جنس کیف چه بود؟",
+  "source_message_count":4,
+  "version":3,
+  "status":"approved",
+  "is_stale":false,
+  "created_at":"2026-12-29T10:00:00Z",
+  "updated_at":"2026-12-29T10:02:00Z",
+  "reviewed_at":"2026-12-29T10:02:00Z"
+}
+```
+
+The HTTP service ends Auth's read transaction, then rechecks access in a
+dedicated short write transaction. Commit follows successful deserialization.
+Failures roll back. Never mix unrelated work into this request session.
+The shared conditional update handles edit/edit, edit/review and review/review
+races. Only one state change can consume the same version. No provider runs.
+
+Example browser integration with an allowed browser Origin
+
+```js
+const url = `/api/v1/cases/${caseId}/summary`;
+async function save(summary, changes, review = false) {
+  const response = await fetch(url + (review ? "/review" : ""), {
+    method: review ? "POST" : "PATCH",
+    credentials: "include",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({...changes, expected_version: summary.version})
+  });
+  const result = await response.json();
+  if (!response.ok) throw result.error;
+  return result;
+}
+const edited = await save(current, {item_specifications: description});
+const approved = await save(edited, {decision: "approved"});
+```
+
+Keep unsaved text on conflicts. Refresh with GET before reconciling changes.
+Do not retry automatically with a newer version. Disable editing and review
+when `is_stale` is true or status differs from draft.
+
+## Stale detection (10.12)
+
+The same SQL predicate drives generation and a filtered COUNT for the case.
+Only completed public passenger, agent and assistant messages qualify.
+Internal notes, system events, other cases and failed, cancelled or streaming
+assistant replies are excluded. Completing an assistant reply makes it count.
+Driver data is never queried. The historical count includes all eligible
+turns before prompt trimming. Editing and review never reset it.
+
+GET reads the summary and the count comparison in a single SELECT after
+authorization. It fetches no message bodies, runs no AI, and rolls back
+the read transaction. The provisional `is_stale` flag is true for stored
+stale status or a count difference in either direction. Status always reports
+the stored decision. Example response fragments after one new eligible turn
+
+| Stored state | GET fields | Effect |
+| --- | --- | --- |
+| Unmarked draft | `{"status":"draft","version":1,"source_message_count":4,"is_stale":true}` | Block edit and both reviews |
+| Marked draft | `{"status":"stale","version":2,"source_message_count":4,"is_stale":true}` | Remain stale even if counts match again |
+| Approved | `{"status":"approved","version":3,"source_message_count":4,"is_stale":true}` | Preserve review and version |
+| Rejected | `{"status":"rejected","version":3,"source_message_count":4,"is_stale":true}` | Preserve review and version |
+
+For valid requests, check access and case state before summary lookup.
+Missing, incompatible or ambiguous summaries fail before version validation.
+An unexpected version takes precedence (409 SUMMARY_VERSION_CONFLICT).
+A matching version on a stored non-draft retains the existing 409
+SUMMARY_NOT_EDITABLE, including explicit stale status. A draft whose count
+differs returns 409 SUMMARY_STALE even for an identical PATCH. No rejected
+request attempts to persist a mark. Every actual UPDATE checks the count
+again in SQL alongside case, summary ID, draft status and version. A failed
+conditional edit or review rereads the snapshot to distinguish a newly
+visible source change from a competing write.
+
+### Explicit marking and Chat coordination
+
+For an authorized support workflow use a separate caller-owned transaction.
+Flush intended message changes before checking. There is no new HTTP route.
+
+```python
+from app.modules.summaries.service import mark_stale
+
+async with session_factory.begin() as session:
+    result = await mark_stale(session, case_id, summary_id, agent_id, expected_version)
+```
+
+Only a mismatched draft transitions to stale, with one version increment.
+The conditional write preserves all text, creator, review data and source
+count. Fresh and finalized rows and repeated checks of an already marked
+version are unchanged. A competing write or old token yields a conflict.
+GET and rejected mutations never commit this transition themselves.
+
+Coordinate the following hooks with Chat (member 3) before enabling immediate
+marking. Hold the exclusive case lock through commit. In
+`chat/attempts.py` after `save_passenger_message` succeeds for a newly
+inserted question, and inside `finish` after flushing a completed reply,
+check the summary in the same transaction. Apply the same rule after future
+public agent inserts or changes to eligibility. Skip replays, missing
+summaries and ineligible writes. A trusted Chat adapter should use
+`repository.current` then `repository.mark_stale` under that lock with
+the actual snapshot. Never impersonate an agent or expose summary data to
+the passenger. Agree on legacy and ambiguous row handling before wiring it.
+There are no listeners, workers or Chat changes in this module.
+
+### Limitations and future decisions
+
+- Chat locks the case in the current passenger and finalization paths but
+  does not reliably advance Case.revision. Case.assignment_version tracks
+  handoffs and CaseSummary.version only tracks summary writes. A COUNT can
+  detect net additions and removals. Same-count edits, replacements, ordering
+  changes or temporary differences can escape detection. Computed flags can
+  clear when the count returns to baseline. Message UUIDs and creation times
+  are not stored as a source snapshot. Approve a dedicated public conversation
+  revision or ordered source fingerprint with the lead and Chat.
+- PostgreSQL shared case locks serialize with cooperating exclusive writers.
+  The SQL predicate only sees committed changes visible to that statement and
+  the transaction's own writes. Writers outside the lock protocol can still
+  race. SQLite tests do not establish PostgreSQL locking behavior.
+- POST generation still returns SUMMARY_ALREADY_EXISTS for every existing
+  row. No stale or rejected summary can be regenerated or reopened here.
+  Agree on an explicit authorized revision workflow with the lead, Cases and
+  frontend. Preserve the prior text, edits, decisions and source identity in
+  history before superseding a version. Capture summary ID, version, source
+  and assignment before generation and recheck all after the provider returns
+  (future 10.17). Never reset versions or silently replace a row. There is no
+  immutable history, unique per-case constraint or durable generation key.
+  Concurrent initial requests can both call AI.
+- Confirm assigned-only access and case state with member 2, review policy,
+  uniqueness and storage with member 1, and GET, error codes, response flag
+  and draft recovery with member 6. Coordinate the shared contract and router
+  registration above before production use.
+
+## Verification
+
+Run `pytest backend/tests/test_summaries.py backend/tests/test_summary_versions.py backend/tests/test_summary_review.py backend/tests/test_summaries_postgres.py tests/backend/ai`
+in mock mode. The review module includes TestStaleDetection. File-backed
+SQLite uses independent sessions and controlled interleavings. PostgreSQL
+variants require an isolated disposable asyncpg TEST_DATABASE_URL and use
+random test schemas. They skip without that configuration. Run both test
+roots explicitly with `pytest tests/backend backend/tests`.

@@ -8,7 +8,7 @@ from app.models.user import User
 from app.modules.auth.dependencies import SessionDependency, require_roles
 
 from . import service
-from .schemas import GenerateRequest, SummaryResponse
+from .schemas import GenerateRequest, SummaryPatch, SummaryResponse, SummaryReview
 
 AgentDependency = Annotated[User, Depends(require_roles("agent"))]
 router = APIRouter(
@@ -36,3 +36,27 @@ async def get_summary(
 ) -> SummaryResponse:
     response.headers["Cache-Control"] = "no-store"
     return await service.get_summary(session, case_id, agent.id)
+
+
+@router.patch("", response_model=SummaryResponse)
+async def edit_summary(
+    case_id: UUID,
+    body: SummaryPatch,
+    agent: AgentDependency,
+    session: SessionDependency,
+    response: Response,
+) -> SummaryResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.mutate_summary(session, case_id, agent.id, body)
+
+
+@router.post("/review", response_model=SummaryResponse)
+async def review_summary(
+    case_id: UUID,
+    body: SummaryReview,
+    agent: AgentDependency,
+    session: SessionDependency,
+    response: Response,
+) -> SummaryResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.mutate_summary(session, case_id, agent.id, body)

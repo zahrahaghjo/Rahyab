@@ -22,7 +22,7 @@ from app.core.exceptions import AppException
 from app.models import Case, CaseSummary, User
 
 from . import repository
-from .schemas import DraftUpdate, SummaryResponse
+from .schemas import DraftUpdate, MutationRequest, SummaryPatch, SummaryResponse, SummaryReview
 
 
 @asynccontextmanager
@@ -139,21 +139,74 @@ async def update_draft(
     change = DraftUpdate.model_validate(change)
     async with _storage_errors():
         with session.no_autoflush:
-            # Shared case and user locks block reassignment and role changes until commit.
-            await _authorize(session, case_id, agent_id)
-            # populate_existing must never discard an unflushed local summary edit.
-            if any(
-                isinstance(row, CaseSummary)
-                for row in session.dirty | session.new | session.deleted
-            ):
-                raise repository.version_conflict()
-            current = await repository.current(session, case_id)
-            if current.id != summary_id:
-                raise AppException(404, "SUMMARY_NOT_FOUND", "Summary not found")
-            if current.version == 0:
-                raise AppException(409, "SUMMARY_INCOMPATIBLE", "Legacy summary is read-only")
-            if current.version != change.expected_version:
-                raise repository.version_conflict()
-            if current.status != "draft":
-                raise AppException(409, "SUMMARY_NOT_EDITABLE", "Only drafts can be changed")
+            await _editable(session, case_id, agent_id, change.expected_version, summary_id)
             return await repository.update_draft(session, case_id, summary_id, change)
+
+
+async def _checked_summary(
+    session: AsyncSession,
+    case_id: UUID,
+    agent_id: UUID,
+    expected_version: int,
+    summary_id: UUID | None = None,
+) -> SummaryResponse:
+    # Shared case and user locks block reassignment and role changes until commit.
+    await _authorize(session, case_id, agent_id)
+    # populate_existing must never discard an unflushed local summary edit.
+    if any(isinstance(row, CaseSummary) for row in session.dirty | session.new | session.deleted):
+        raise repository.version_conflict()
+    current = await repository.current(session, case_id)
+    if summary_id is not None and current.id != summary_id:
+        raise AppException(404, "SUMMARY_NOT_FOUND", "Summary not found")
+    if current.version == 0:
+        raise AppException(409, "SUMMARY_INCOMPATIBLE", "Legacy summary is read-only")
+    if current.version != expected_version:
+        raise repository.version_conflict()
+    return current
+
+
+async def mark_stale(
+    session: AsyncSession, case_id: UUID, summary_id: UUID, agent_id: UUID, expected_version: int
+) -> SummaryResponse:
+    """Recheck the source under authorization. The caller owns commit and rollback."""
+    expected_version = MutationRequest(expected_version=expected_version).expected_version
+    async with _storage_errors():
+        with session.no_autoflush:
+            snapshot = await _checked_summary(
+                session, case_id, agent_id, expected_version, summary_id
+            )
+            return await repository.mark_stale(session, snapshot)
+
+
+async def _editable(
+    session: AsyncSession,
+    case_id: UUID,
+    agent_id: UUID,
+    expected_version: int,
+    summary_id: UUID | None = None,
+) -> SummaryResponse:
+    current = await _checked_summary(session, case_id, agent_id, expected_version, summary_id)
+    if current.status != "draft":
+        raise AppException(409, "SUMMARY_NOT_EDITABLE", "Only drafts can be changed")
+    if current.is_stale:
+        raise repository.stale_conflict()
+    return current
+
+
+async def mutate_summary(
+    session: AsyncSession, case_id: UUID, agent_id: UUID, request: SummaryPatch | SummaryReview
+) -> SummaryResponse:
+    """Own the dedicated HTTP session. End Auth's read before taking write locks."""
+    async with _storage_errors():
+        await session.rollback()
+    async with _transaction(session, write=True):
+        current = await _editable(session, case_id, agent_id, request.expected_version)
+        if isinstance(request, SummaryReview):
+            return await repository.review_draft(session, case_id, current.id, agent_id, request)
+
+        changes = request.model_dump(exclude_unset=True, exclude={"expected_version"})
+        if all(getattr(current, field) == value for field, value in changes.items()):
+            return current
+        fields = current.model_dump(include=set(SummaryResult.model_fields))
+        change = DraftUpdate(expected_version=request.expected_version, **(fields | changes))
+        return await repository.update_draft(session, case_id, current.id, change)

@@ -153,12 +153,14 @@ async def test_create_and_read_without_repeating_generation(api, session_factory
         "version",
         "status",
         "source_message_count",
+        "is_stale",
         "created_at",
         "updated_at",
         "reviewed_at",
     }
     assert data["case_id"] == str(case.id)
     assert data["version"] == 1 and data["status"] == "draft"
+    assert data["is_stale"] is False
     assert data["source_message_count"] == 4
     assert data["reviewed_at"] is None
     assert (await client.get(url)).json() == data
