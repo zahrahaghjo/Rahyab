@@ -12,10 +12,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { baseApi } from '../api/baseApi';
 import { createAppStore } from '../app/store';
-import { AuthProvider } from '../features/auth';
+import { AuthProvider, useAuth } from '../features/auth';
 import type { AuthUser } from '../features/auth';
 import { ProtectedRoute } from '../routes/ProtectedRoute';
 import { appRoutes } from '../routes/AppRoutes';
+import { authApi } from '../api/authApi';
 
 const passenger: AuthUser = {
   id: 'passenger-id',
@@ -48,7 +49,10 @@ function readBody(input: RequestInfo | URL, init?: RequestInit) {
   return undefined;
 }
 
-function createAuthServer(initialUser: AuthUser | null = null) {
+function createAuthServer(
+  initialUser: AuthUser | null = null,
+  delayedMe?: () => Promise<Response>,
+) {
   let currentUser = initialUser;
 
   const fetchMock = vi.fn(
@@ -60,6 +64,7 @@ function createAuthServer(initialUser: AuthUser | null = null) {
       ).toUpperCase();
 
       if (path === '/api/v1/auth/me' && method === 'GET') {
+        if (delayedMe) return delayedMe();
         if (currentUser) return jsonResponse(currentUser);
         return jsonResponse(
           {
@@ -133,6 +138,24 @@ function createAuthServer(initialUser: AuthUser | null = null) {
   };
 }
 
+function ConcurrentLoginHarness() {
+  const { login } = useAuth();
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void login({
+          username: 'passenger-a',
+          password: 'passenger-password',
+        });
+      }}
+    >
+      Complete login
+    </button>
+  );
+}
+
 function renderApp(
   initialEntries: string[],
   options?: {
@@ -172,6 +195,103 @@ async function fillAndSubmitLogin(
 }
 
 describe('authentication routing', () => {
+  it('keeps a successful login when the initial /auth/me later returns 401', async () => {
+    let resolveMe!: (response: Response) => void;
+    const pendingMe = new Promise<Response>((resolve) => {
+      resolveMe = resolve;
+    });
+    const server = createAuthServer(null, () => pendingMe);
+    const routes: RouteObject[] = [
+      { path: '/login', element: <ConcurrentLoginHarness /> },
+    ];
+    const { store } = renderApp(['/login'], { server, routes });
+
+    await waitFor(() =>
+      expect(
+        server.fetchMock.mock.calls.some(([input]) =>
+          new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(
+            '/auth/me',
+          ),
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete login' }));
+    await waitFor(() =>
+      expect(store.getState().auth.status).toBe('authenticated'),
+    );
+
+    await act(async () => {
+      resolveMe(
+        jsonResponse(
+          {
+            error: {
+              code: 'UNAUTHORIZED',
+              message: 'Authentication is required',
+              details: null,
+            },
+          },
+          401,
+        ),
+      );
+      await pendingMe;
+    });
+
+    await waitFor(() =>
+      expect(authApi.endpoints.getMe.select()(store.getState()).isError).toBe(
+        true,
+      ),
+    );
+    expect(store.getState().auth.status).toBe('authenticated');
+    expect(store.getState().auth.user).toEqual(passenger);
+  });
+
+  it('keeps the login response user when the initial /auth/me later returns another user', async () => {
+    let resolveMe!: (response: Response) => void;
+    const pendingMe = new Promise<Response>((resolve) => {
+      resolveMe = resolve;
+    });
+    const server = createAuthServer(null, () => pendingMe);
+    const routes: RouteObject[] = [
+      { path: '/login', element: <ConcurrentLoginHarness /> },
+    ];
+    const { store } = renderApp(['/login'], { server, routes });
+
+    await waitFor(() =>
+      expect(
+        server.fetchMock.mock.calls.some(([input]) =>
+          new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(
+            '/auth/me',
+          ),
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete login' }));
+    await waitFor(() =>
+      expect(store.getState().auth.status).toBe('authenticated'),
+    );
+
+    await act(async () => {
+      resolveMe(
+        jsonResponse({
+          id: 'different-user-id',
+          username: 'different-user',
+          role: 'agent',
+        }),
+      );
+      await pendingMe;
+    });
+
+    await waitFor(() =>
+      expect(authApi.endpoints.getMe.select()(store.getState()).isSuccess).toBe(
+        true,
+      ),
+    );
+    expect(store.getState().auth.status).toBe('authenticated');
+    expect(store.getState().auth.user).toEqual(passenger);
+  });
+
   it('redirects unauthenticated /trips requests to /login', async () => {
     const { router } = renderApp(['/trips']);
 
