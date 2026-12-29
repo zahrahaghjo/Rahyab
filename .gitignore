@@ -118,4 +118,7 @@ docker-compose.override.yml
 # DOCUMENTATION / GENERATED
 # =====================================
 *.generated.*
+
+# Personal agent notes
+agent.md
 ```
