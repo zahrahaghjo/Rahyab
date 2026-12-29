@@ -1,12 +1,9 @@
-export type CaseStatus =
-  | 'open'
-  | 'waiting_for_user'
-  | 'waiting_for_support'
-  | 'in_progress'
-  | 'resolved'
-  | 'closed';
+import type { Trip } from '../trips/types';
 
-export type ItemCategory =
+export type CaseStatus =
+  'ai_handling' | 'waiting_agent' | 'in_progress' | 'closed';
+
+export type ItemType =
   'bag' | 'documents' | 'electronics' | 'clothing' | 'other';
 
 export interface Operator {
@@ -19,10 +16,29 @@ export interface CaseSummary {
   tracking_code: string;
   trip_id: string;
   title: string;
-  item_category: ItemCategory;
+  item_type: ItemType;
   description: string;
   status: CaseStatus;
   assigned_operator: Operator | null;
+  revision: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface CaseDetail extends CaseSummary {
+  trip: Trip;
+}
+
+export interface CaseListResponse {
+  items: CaseSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface CreateCaseInput {
+  trip_id: string;
+  item_type: ItemType;
+  description: string;
+  client_message_id: string;
 }

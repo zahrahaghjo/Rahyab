@@ -119,7 +119,19 @@ alembic revision --autogenerate -m "describe_change"
 alembic upgrade head
 ```
 
-**Seed command:** not implemented yet. The required seed task must create two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case. Document the actual command and test credentials here after implementation; do not invent credentials.
+**Temporary test seed:** after applying migrations, run this from `backend/`:
+
+```bash
+python seed.py
+```
+
+Temporary local test account:
+
+- Username: `test-passenger`
+- Password: `test-passenger-password`
+- Role: `passenger`
+
+The seed is idempotent and resets the temporary account's password and role when run again. It also seeds one vehicle and two sample trips for `test-passenger`: one completed trip and one active trip. The full seed (two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case) is still not implemented.
 
 ## Architecture
 

@@ -1,14 +1,23 @@
-export type MessageSender =
-  'passenger' | 'driver' | 'support_agent' | 'assistant';
+export type MessageRole = 'passenger' | 'agent' | 'assistant' | 'system';
 
-export type MessageType = 'text' | 'system' | 'internal_note';
+export type MessageVisibility = 'public' | 'internal';
+
+export type MessageStreamStatus =
+  'streaming' | 'completed' | 'cancelled' | 'failed';
 
 export interface CaseMessage {
   id: string;
-  case_id: string;
-  sender: MessageSender;
-  message_type: MessageType;
-  sender_name: string;
+  role: MessageRole;
   content: string;
+  stream_status: MessageStreamStatus;
   created_at: string;
+  client_message_id: string | null;
+  can_retry: boolean;
+}
+
+export interface MessageListResponse {
+  items: CaseMessage[];
+  total: number;
+  page: number;
+  page_size: number;
 }

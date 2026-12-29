@@ -7,19 +7,86 @@ import {
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 
+import { useGetCaseByIdQuery } from '../api/casesApi';
 import { BackLink } from '../components/common/BackLink';
 import { Badge } from '../components/common/Badge';
+import { Button } from '../components/common/Button';
 import { buttonClassName } from '../components/common/buttonStyles';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
+import { ErrorState } from '../components/common/ErrorState';
+import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
-import { getMockCase, TrackingCode, caseStatusMeta } from '../features/cases';
+import { TrackingCode, caseStatusMeta } from '../features/cases';
 import { ChatThread } from '../features/chat';
 import { formatDateTime } from '../utils/formatDate';
 
 export function CaseDetailPage() {
   const { caseId } = useParams();
-  const caseItem = getMockCase(caseId);
+  const {
+    data: caseItem,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useGetCaseByIdQuery(caseId ?? '', { skip: !caseId });
+
+  if (!caseId) {
+    return (
+      <EmptyState
+        title="پرونده مورد نظر یافت نشد"
+        description="ممکن است نشانی پرونده نادرست باشد یا پرونده حذف شده باشد."
+        action={
+          <Link to="/cases" className={buttonClassName('primary')}>
+            بازگشت به پرونده‌های من
+          </Link>
+        }
+      />
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <section className="space-y-6">
+        <BackLink to="/cases">بازگشت به پرونده‌ها</BackLink>
+        <LoadingState label="در حال بارگذاری پرونده..." />
+      </section>
+    );
+  }
+
+  if (isError) {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? (error as { status?: unknown }).status
+        : undefined;
+    if (status === 404 || status === 422) {
+      return (
+        <EmptyState
+          title="پرونده مورد نظر یافت نشد"
+          description="ممکن است نشانی پرونده نادرست باشد یا پرونده حذف شده باشد."
+          action={
+            <Link to="/cases" className={buttonClassName('primary')}>
+              بازگشت به پرونده‌های من
+            </Link>
+          }
+        />
+      );
+    }
+    return (
+      <section className="space-y-6">
+        <BackLink to="/cases">بازگشت به پرونده‌ها</BackLink>
+        <ErrorState
+          title="بارگذاری پرونده ناموفق بود"
+          message="دریافت اطلاعات پرونده با خطا مواجه شد."
+          action={
+            <Button variant="secondary" onClick={() => void refetch()}>
+              تلاش دوباره
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
 
   if (!caseItem) {
     return (
@@ -35,7 +102,7 @@ export function CaseDetailPage() {
     );
   }
 
-  const status = caseStatusMeta[caseItem.status];
+  const status = caseStatusMeta[caseItem.status] ?? caseStatusMeta.ai_handling;
 
   return (
     <section className="space-y-6">

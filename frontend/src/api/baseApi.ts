@@ -1,41 +1,38 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import type {
+  BaseQueryFn,
+  FetchArgs,
+  FetchBaseQueryError,
+} from '@reduxjs/toolkit/query';
 
-// Base URL is loaded from frontend environment variables.
-// Fallback is used for local backend development.
-const baseQuery = fetchBaseQuery({
+import { notifyUnauthorized } from '../features/auth/sessionEvents';
+
+const rawBaseQuery = fetchBaseQuery({
   baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1',
-
-  prepareHeaders: (headers) => {
-    // TODO: AUTHENTICATION DECISION
-    // Decide where JWT will be stored:
-    // 1. HttpOnly Cookie (recommended for browser security)
-    // 2. Memory / Redux state
-    // 3. localStorage or sessionStorage
-    //
-    // If using Bearer JWT:
-    // Read the access token from the selected storage
-    // and append:
-    // headers.set('Authorization', `Bearer ${token}`);
-
-    // TODO: If the backend uses HttpOnly Cookie authentication,
-    // coordinate cookie credentials and CORS settings with backend.
-    // Example: credentials: 'include' in fetchBaseQuery config.
-
-    // Content-Type is intentionally not forced here.
-    // fetchBaseQuery handles JSON bodies automatically.
-    // This also allows FormData requests without breaking boundaries.
-
-    return headers;
-  },
+  credentials: 'include',
 });
+
+const bypassUnauthorizedRedirect = new Set(['/auth/login', '/auth/me']);
+
+export const baseQuery: BaseQueryFn<
+  string | FetchArgs,
+  unknown,
+  FetchBaseQueryError
+> = async (args, api, extraOptions) => {
+  const result = await rawBaseQuery(args, api, extraOptions);
+
+  if (result.error?.status === 401) {
+    const url = typeof args === 'string' ? args : args.url;
+    const path = url.split('?')[0];
+    if (!bypassUnauthorizedRedirect.has(path)) notifyUnauthorized();
+  }
+
+  return result;
+};
 
 export const baseApi = createApi({
   reducerPath: 'api',
-
   baseQuery,
-
   tagTypes: ['User', 'Trip', 'Case', 'Message', 'LostItem', 'Reservation'],
-
-  // Feature-specific endpoints will be injected here.
   endpoints: () => ({}),
 });

@@ -1,4 +1,5 @@
 
+import secrets
 import uuid
 from datetime import datetime
 
@@ -6,15 +7,21 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
+
+
+def generate_tracking_code() -> str:
+    return f"RY-{secrets.randbelow(900_000) + 100_000}"
 
 
 class Case(Base):
@@ -47,6 +54,19 @@ class Case(Base):
         index=True,
     )
 
+    tracking_code: Mapped[str] = mapped_column(
+        String(50),
+        unique=True,
+        nullable=False,
+        index=True,
+        default=generate_tracking_code,
+    )
+
+    client_message_id: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
     item_type: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
@@ -65,6 +85,13 @@ class Case(Base):
     )
 
     assignment_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    revision: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=0,
@@ -92,5 +119,16 @@ class Case(Base):
         CheckConstraint(
             "assignment_version >= 0",
             name="ck_cases_assignment_version_non_negative",
+        ),
+        CheckConstraint(
+            "revision >= 0",
+            name="ck_cases_revision_non_negative",
+        ),
+        Index(
+            "uq_cases_passenger_client_message",
+            "passenger_id",
+            "client_message_id",
+            unique=True,
+            postgresql_where=text("client_message_id IS NOT NULL"),
         ),
     )

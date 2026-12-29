@@ -2,7 +2,7 @@ import { Briefcase, FileText, Headphones, Package } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import type { BadgeTone } from '../../components/common/Badge';
-import type { CaseStatus, ItemCategory } from './types';
+import type { CaseStatus, ItemType } from './types';
 
 export const caseStatusMeta: Record<
   CaseStatus,
@@ -12,26 +12,20 @@ export const caseStatusMeta: Record<
     accentClass: string;
   }
 > = {
-  open: { label: 'باز', tone: 'info', accentClass: 'bg-sky-400' },
-  waiting_for_user: {
-    label: 'در انتظار پاسخ شما',
-    tone: 'warning',
-    accentClass: 'bg-amber-400',
+  ai_handling: {
+    label: 'در حال بررسی',
+    tone: 'info',
+    accentClass: 'bg-brand',
   },
-  waiting_for_support: {
+  waiting_agent: {
     label: 'در انتظار پشتیبانی',
     tone: 'warning',
     accentClass: 'bg-amber-400',
   },
   in_progress: {
-    label: 'در حال بررسی',
+    label: 'در حال پیگیری',
     tone: 'info',
-    accentClass: 'bg-brand',
-  },
-  resolved: {
-    label: 'حل شده',
-    tone: 'success',
-    accentClass: 'bg-emerald-500',
+    accentClass: 'bg-sky-400',
   },
   closed: {
     label: 'بسته شده',
@@ -40,8 +34,8 @@ export const caseStatusMeta: Record<
   },
 };
 
-export const itemCategoryMeta: Record<
-  ItemCategory,
+export const itemTypeMeta: Record<
+  ItemType,
   { label: string; icon: LucideIcon }
 > = {
   bag: { label: 'کوله پشتی و کیف', icon: Briefcase },
@@ -51,9 +45,7 @@ export const itemCategoryMeta: Record<
   other: { label: 'سایر', icon: Package },
 };
 
-export const itemCategories = Object.entries(itemCategoryMeta).map(
-  ([value, meta]) => ({
-    value: value as ItemCategory,
-    label: meta.label,
-  }),
-);
+export const itemTypes = Object.entries(itemTypeMeta).map(([value, meta]) => ({
+  value: value as ItemType,
+  label: meta.label,
+}));

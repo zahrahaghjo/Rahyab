@@ -1,3 +1,8 @@
 export { ChatThread } from './ChatThread';
-export { addMockCaseMessage, createPassengerMessage } from './mock';
-export type { CaseMessage, MessageSender, MessageType } from './types';
+export type {
+  CaseMessage,
+  MessageListResponse,
+  MessageRole,
+  MessageStreamStatus,
+  MessageVisibility,
+} from './types';
