@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 
 from app.ai.exceptions import AIProviderError
-from app.ai.schemas import ModelMessage
+from app.ai.schemas import ModelMessage, SummaryResult
 
 
 class MockProvider:
@@ -25,3 +25,14 @@ class MockProvider:
 
     async def complete(self, messages: Sequence[ModelMessage]) -> str:
         return "".join(self._chunks)
+
+
+class SummaryMockProvider(MockProvider):
+    """Fixed synthetic example for offline summary integration only."""
+
+    async def complete(self, messages: Sequence[ModelMessage]) -> str:
+        return SummaryResult(
+            item_specifications="نمونهٔ آزمایشی: کیف با بند راه‌راه",
+            missing_information="جنس کیف مشخص نیست.",
+            suggested_question="جنس کیف چه بود؟",
+        ).model_dump_json()

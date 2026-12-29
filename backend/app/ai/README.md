@@ -549,23 +549,19 @@ remaining fields. This keeps all three fields present without inventing a gap.
   model output, exception locals and credentials out of logs.
 - Run `pytest tests/backend/ai/test_summarization.py` from the repository root.
   Tests inject deterministic recording providers without keys or network calls.
-  The generic `MockProvider.complete()` still returns plain follow-up text and
-  will fail JSON validation. Inject a structured fixture for offline summaries.
+  Use `open_provider(operation="summary")` for the fixed, synthetic JSON mock.
+  The default operation retains the original follow-up text and streaming behavior.
 - Offline tests verify selection, isolation and parsing. They cannot establish
   Persian fluency, factual accuracy, resistance to malicious instructions or
   whether a question is useful and unanswered. Review real outputs separately.
 
-### Future API integration
+### Summary API integration
 
-Phase B needs support role and assignment policy, authenticated routes,
-request and response contracts, and a mapping to the summary storage model.
-Keep history available on failure. Confirm which public message changes
-advance the case revision before relying on it for freshness.
-
-Capture the public chat revision and summary version before generation. Recheck
-both in a short write transaction. Discard delayed results after edits or review.
-New public turns make prior summaries stale. Discard in-flight results based
-on older turns. Preserve versions for edits, approval and rejection.
+[Phase B.1](../modules/summaries/README.md) implements provisional create and
+read routes in an isolated application. Production registration is pending.
+The service rechecks assignment, the absence of a summary and the ordered
+public source before inserting a draft. Future work includes edit history,
+review, stale detection after insertion and protection during regeneration.
 
 ## Offline verification plan
 
