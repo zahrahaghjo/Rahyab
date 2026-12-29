@@ -1,0 +1,95 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class FoundItemCreateRequest(BaseModel):
+    vehicle_id: UUID | None = None
+    item_type: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1)
+    location: str = Field(min_length=1, max_length=255)
+    private_marker: str = Field(min_length=1)
+    found_at: datetime
+
+    @field_validator("item_type", "description", "location", "private_marker")
+    @classmethod
+    def non_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Value cannot be blank")
+        return value.strip()
+
+
+class FoundItemUpdateRequest(BaseModel):
+    vehicle_id: UUID | None = None
+    item_type: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1)
+    location: str | None = Field(default=None, min_length=1, max_length=255)
+    private_marker: str | None = Field(default=None, min_length=1)
+    found_at: datetime | None = None
+
+    @field_validator("item_type", "description", "location", "private_marker")
+    @classmethod
+    def non_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Value cannot be blank")
+        return value.strip() if value is not None else None
+
+
+class FoundItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    vehicle_id: UUID | None
+    item_type: str
+    description: str
+    location: str
+    private_marker: str
+    status: str
+    found_at: datetime
+    created_at: datetime
+    reports: list["FoundReportResponse"] = []
+
+
+class FoundReportResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tracking_code: str
+    found_item_id: UUID
+    vehicle_id: UUID | None
+    item_type: str
+    description: str
+    location: str
+    found_at: datetime
+    status: str
+    merged_into_id: UUID | None
+
+
+class FoundItemCreatedResponse(BaseModel):
+    found_item_id: UUID
+    found_report: FoundReportResponse
+
+
+class FoundItemListResponse(BaseModel):
+    items: list[FoundItemResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class MatchReason(BaseModel):
+    field: str
+    message: str
+
+
+class CaseMatchResponse(BaseModel):
+    found_item: FoundItemResponse
+    score: int
+    reasons: list[MatchReason]
+
+
+class CaseMatchesResponse(BaseModel):
+    case_id: UUID
+    items: list[CaseMatchResponse]
+    total: int

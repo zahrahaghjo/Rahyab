@@ -1,13 +1,17 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,DateTime,ForeignKey,String,Text,Uuid,func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
+
+if TYPE_CHECKING:
+    from app.models.found_item import FoundItem
 
 
 class FoundReport(Base):
@@ -69,3 +73,5 @@ class FoundReport(Base):
             name="ck_found_reports_merge_consistency",
         ),
     )
+
+    found_item: Mapped["FoundItem"] = relationship(back_populates="reports")

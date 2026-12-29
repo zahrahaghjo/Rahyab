@@ -5,9 +5,11 @@ from app.modules.health.router import router as health_router
 from app.modules.auth.router import router as auth_router
 from app.modules.cases.router import router as cases_router
 from app.modules.trips.router import router as trips_router
+from app.modules.found_items.router import router as found_items_router
 api_router = APIRouter()
 api_router.include_router(chat_router)
 api_router.include_router(health_router, tags=["health"])
 api_router.include_router(auth_router, tags=["auth"])
 api_router.include_router(cases_router, tags=["cases"])
 api_router.include_router(trips_router, tags=["trips"])
+api_router.include_router(found_items_router)

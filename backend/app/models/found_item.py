@@ -1,14 +1,18 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
     DateTime,ForeignKey,String,Text,Uuid,func)
 
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
+
+if TYPE_CHECKING:
+    from app.models.found_report import FoundReport
 
 
 class FoundItem(Base):
@@ -64,6 +68,8 @@ class FoundItem(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+    reports: Mapped[list["FoundReport"]] = relationship(back_populates="found_item")
 
     __table_args__ = (
         CheckConstraint(
