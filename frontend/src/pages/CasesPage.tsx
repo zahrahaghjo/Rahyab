@@ -49,7 +49,7 @@ function matchesFilter(status: CaseStatus, filter: CaseFilter): boolean {
 
 export function CasesPage() {
   const [filter, setFilter] = useState<CaseFilter>('all');
-  const { data, isLoading, isError, refetch } = useGetCasesQuery({
+  const { data, isLoading, isFetching, isError, refetch } = useGetCasesQuery({
     page: 1,
     page_size: 100,
   });
@@ -127,11 +127,8 @@ export function CasesPage() {
         <ErrorState
           title="بارگذاری پرونده‌ها ناموفق بود"
           message="دریافت فهرست پرونده‌ها با خطا مواجه شد."
-          action={
-            <Button variant="secondary" onClick={() => void refetch()}>
-              تلاش دوباره
-            </Button>
-          }
+          onRetry={() => void refetch()}
+          isRetrying={isFetching}
         />
       ) : !cases.length ? (
         <EmptyState
