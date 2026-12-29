@@ -125,6 +125,51 @@ even before the first text delta. The assistant reply stays cancelled. An empty
 provider response while AI still owns the case yields `AI_PROVIDER_ERROR`.
 Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCELLED.
 
+## Reservation, cancellation, and handover
+
+These endpoints require an authenticated `agent` who is currently assigned to
+the case. State-changing requests require an allowed `Origin`. All writes lock
+the case and physical item as needed and commit their state and history together.
+
+- `POST /found-items` is agent-only. It accepts `vehicle_id` (nullable),
+  `item_type`, `description`, `location`, `private_marker`, and `found_at`.
+  It creates a free physical item and a separate active driver report with a
+  unique tracking code, returning both IDs. The response is support-only;
+  `private_marker` must never be exposed to passengers or sent to AI.
+
+- `POST /reservations` accepts `case_id`, `found_item_id`, a nonblank `reason`,
+  and a UUID `idempotency_key`. It creates one active reservation and changes
+  the physical item's status from `free` to `reserved`. Replaying the same key
+  and payload returns the existing reservation. A key reused with different
+  data returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The response includes the
+  reservation fields and the resulting `case_revision`.
+- `GET /reservations/{reservation_id}` returns the reservation only to the
+  currently assigned agent of its case.
+- `POST /reservations/{reservation_id}/cancel` accepts a nonblank `reason` and
+  UUID `idempotency_key`. It changes an active reservation to `cancelled` and
+  the physical item to `free`. A replay addresses that reservation only; it
+  never cancels a later reservation for the same item. The response includes
+  the resulting `case_revision`.
+- `POST /reservations/{reservation_id}/handover` accepts a UUID
+  `idempotency_key`. It requires an active reservation and atomically marks the
+  reservation and item `delivered`, closes the case, records history, and adds
+  one public confirmation message to the passenger chat. A replay does not add
+  another message or history entry.
+- `PATCH /cases/{case_id}/status` accepts `{"status":"closed","reason":"...","idempotency_key":"<uuid>"}`
+  to close without handover. The required reason is also used to cancel any
+  active reservation and release its item in the same transaction.
+- `GET /cases/{case_id}/history` returns paginated lifecycle events for the
+  currently assigned agent, including event type, reservation ID, actor name,
+  previous/next agent names when present, reason, and timestamp.
+
+Reservation statuses are `active`, `cancelled`, and `delivered`; physical item
+statuses are `free`, `reserved`, and `delivered`. Delivered items are terminal.
+Database partial unique indexes allow at most one active reservation per item
+and per case. Expected conflicts return 409, including `ITEM_ALREADY_RESERVED`,
+`CASE_ALREADY_RESERVED`, `CASE_NOT_ACTIVE`, `RESERVATION_NOT_ACTIVE`,
+`RESERVATION_STATE_CONFLICT`, `RESERVATION_CONFLICT`, and
+`IDEMPOTENCY_KEY_CONFLICT`.
+
 ## SSE contract
 
 `POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.

@@ -107,11 +107,13 @@ class Reservation(Base):
             "found_item_id",
             unique=True,
             postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
         ),
         Index(
             "uq_reservations_active_case",
             "case_id",
             unique=True,
             postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
         ),
     )
