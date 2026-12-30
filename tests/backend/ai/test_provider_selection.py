@@ -42,7 +42,7 @@ async def test_offline_selection_never_creates_http_client(monkeypatch, mode):
     monkeypatch.setattr(httpx, "AsyncClient", unexpected_client)
     async with open_provider() as provider:
         assert isinstance(provider, MockProvider)
-        assert await provider.complete(MESSAGES) == "This is an offline test response."
+        assert await provider.complete(MESSAGES) == "روی وسیله نشونهٔ خاصی بود که یادتون باشه؟"
 
 
 @pytest.mark.parametrize("field", ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"])
@@ -139,7 +139,7 @@ async def test_failure_after_two_chunks_is_local_to_each_iteration():
         with pytest.raises(AIProviderError):
             async for text in provider.stream(MESSAGES):
                 chunks.append(text)
-        assert chunks == ["This is ", "an offline "]
+        assert chunks == ["روی وسیله ", "نشونهٔ خاصی "]
 
 
 async def test_cancellation_does_not_interrupt_another_stream():

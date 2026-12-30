@@ -352,3 +352,17 @@ async def test_httpx_automatic_close_failure_during_full_read_is_sanitized():
             await provider.complete(MESSAGES)
     assert caught.value.category is ProviderFailure.CLEANUP
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("text", ["bad\x00text", "\ud800"])
+@pytest.mark.parametrize("stream", [False, True])
+async def test_invalid_database_or_unicode_text_never_reaches_chat(text, stream):
+    part = "delta" if stream else "message"
+    payload = json.dumps({"choices": [{part: {"content": text}, "finish_reason": "stop"}]})
+    body = f"data: {payload}\n\ndata: [DONE]\n\n" if stream else payload
+    async with endpoint(httpx.Response(200, text=body), stream=stream) as provider:
+        with pytest.raises(AIInvalidResponseError):
+            if stream:
+                await anext(provider.stream(MESSAGES))
+            else:
+                await provider.complete(MESSAGES)

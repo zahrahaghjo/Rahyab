@@ -1,7 +1,7 @@
 """Async Chat Completions adapter for OpenAI-compatible endpoints."""
 
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
 from typing import Any
 
@@ -18,6 +18,8 @@ from app.ai.exceptions import (
 from app.ai.provider import closing_resource
 from app.ai.schemas import ModelMessage
 
+
+UsageCallback = Callable[[dict[str, int]], None]
 
 _REQUEST_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, UnicodeError)
 
@@ -45,7 +47,7 @@ def _status_error(status: int) -> AIProviderError:
     return AIProviderError(category=ProviderFailure.REQUEST)
 
 
-def _choice(data: str | bytes) -> dict[str, Any] | None:
+def _choice(data: str | bytes, on_usage: UsageCallback | None) -> dict[str, Any] | None:
     try:
         payload = json.loads(data)
     except (ValueError, RecursionError):
@@ -58,6 +60,16 @@ def _choice(data: str | bytes) -> dict[str, Any] | None:
     choices = payload.get("choices")
     if not isinstance(choices, list):
         raise AIInvalidResponseError()
+    # Streaming usage may arrive in a final event with an empty choices array.
+    usage = payload.get("usage")
+    if on_usage is not None and isinstance(usage, dict):
+        counters = {
+            key: usage[key]
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+            if type(usage.get(key)) is int and usage[key] >= 0
+        }
+        if counters:
+            on_usage(counters)
     if not choices:
         return None
     choice = choices[0]
@@ -66,6 +78,19 @@ def _choice(data: str | bytes) -> dict[str, Any] | None:
     if choice.get("error") is not None or choice.get("finish_reason") == "error":
         raise AIProviderError()
     return choice
+
+
+def _validate_text(text: object) -> str:
+    # Escaped lone surrogates and NUL can survive JSON decoding but break SSE or PostgreSQL.
+    if not isinstance(text, str) or "\x00" in text:
+        raise AIInvalidResponseError()
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    else:
+        return text
+    raise AIInvalidResponseError()
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[str]:
@@ -95,11 +120,13 @@ class OpenAIProvider:
         api_key: str,
         model: str,
         client: httpx.AsyncClient | None = None,
+        on_usage: UsageCallback | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
         self._model = model
         self._client = client
+        self._on_usage = on_usage
 
     @asynccontextmanager
     async def _request(
@@ -155,12 +182,12 @@ class OpenAIProvider:
     async def complete(self, messages: Sequence[ModelMessage]) -> str:
         try:
             async with self._request(messages, stream=False) as response:
-                choice = _choice(await response.aread())
+                choice = _choice(await response.aread(), self._on_usage)
                 if not choice or choice.get("finish_reason") != "stop":
                     raise AIInvalidResponseError()
                 message = choice.get("message")
                 text = message.get("content") if isinstance(message, dict) else None
-                if not isinstance(text, str) or not text.strip():
+                if not _validate_text(text).strip():
                     raise AIInvalidResponseError()
                 return text
         except _REQUEST_ERRORS as exc:
@@ -177,7 +204,7 @@ class OpenAIProvider:
                         if stopped and has_text:
                             return
                         raise AIInvalidResponseError()
-                    choice = _choice(event)
+                    choice = _choice(event, self._on_usage)
                     if choice is None:
                         continue
                     reason = choice.get("finish_reason")
@@ -192,9 +219,7 @@ class OpenAIProvider:
                     text = delta.get("content")
                     if text is None or text == "":
                         continue
-                    if not isinstance(text, str):
-                        raise AIInvalidResponseError()
-                    has_text |= bool(text.strip())
+                    has_text |= bool(_validate_text(text).strip())
                     yield text
                 raise AIInvalidResponseError()
         except _REQUEST_ERRORS as exc:
