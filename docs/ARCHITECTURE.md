@@ -37,7 +37,7 @@ Feature pages and components call RTK Query endpoints through `src/api/`. Shared
 
 - Normal reads and writes use the documented JSON API.
 - Assistant generation uses POST plus SSE via `fetch` and `ReadableStream` because the request includes a body and authorization headers.
-- Support-panel updates may initially use short-interval polling with server revisions. The brief requires messages and assignment changes to reach both browsers within two seconds without manual refresh; verify polling against this target or use a separate event stream.
+- On the current `develop` branch, the support dashboard is fixture-backed and there is no integrated realtime event stream. The brief's requirement for messages and assignment changes to reach two browsers within two seconds without manual refresh is therefore still unverified/not complete on this branch. Any future polling or event-stream implementation must use server revisions and preserve support drafts.
 - Opening a chat must not stop an assistant stream. Explicit escalation followed by an agent claim must stop/supersede it.
 
 ## Handover transaction

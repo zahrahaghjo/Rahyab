@@ -208,11 +208,14 @@ one or more changed text fields (200), or POST `/cases/{case_id}/summary/review`
 with expected_version and decision approved or rejected (200). Changes require
 a fresh draft. Existing summaries block ordinary creation with 409.
 
-**Provisional extensions pending team confirmation** include read-only GET
-on the same summary path (200), and POST with
+The current `develop` implementation also supports read-only GET on the same
+summary path (200), and POST with
 `{"regenerate":true,"expected_version":3}` for a stale or rejected summary
-(201). This appends a new draft and retains the old row. Use the returned
-ID and version. See the [request, response and error examples](../backend/app/modules/summaries/README.md).
+(201). Regeneration appends a new draft and retains the old row. Use the
+returned ID and version. These routes are implemented in
+`backend/app/modules/summaries/router.py`; see the [request, response and error
+examples](../backend/app/modules/summaries/README.md). Realtime events are not
+part of `develop`'s implemented API; see `docs/ARCHITECTURE.md` for that status.
 
 ## Support agent panel
 
@@ -255,3 +258,4 @@ other protected routes. The panel is available to the `agent` role only.
   unmatched open cases with score zero and never includes `private_marker`.
 - Existing reservation, cancellation, handover, close, history, summary, and
   found-item endpoints keep their documented contracts.
+
