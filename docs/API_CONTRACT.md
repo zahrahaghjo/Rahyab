@@ -74,10 +74,11 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 
 ### Support case queues and assignment
 
-- `GET /cases` is available to authenticated passengers, agents, and admins. Passenger results remain scoped to that passenger. Agents and admins may provide `queue=waiting|assigned|closed`, `tracking_code`, and `item_type`; queue and item-type values are matched case-insensitively, and tracking-code search is a case-insensitive substring match. `page` and `page_size` keep the standard pagination rules. Without `queue`, support users receive all cases. Agent `assigned` results include only that agent's open assigned cases; admin `assigned` results include all open assigned cases. `closed` returns closed cases. `waiting` includes unassigned cases with status `ai_handling` or `waiting_agent`.
-- Agents and admins may read any case through `GET /cases/{case_id}` so an agent can inspect a waiting case before claiming it. The response includes the passenger username and trip information. Missing IDs return 404 `CASE_NOT_FOUND`.
-- `POST /cases/{case_id}/claim` is agent-only and accepts `{"idempotency_key":"<uuid>"}`. It accepts an unassigned `ai_handling` or `waiting_agent` case, assigns it to the caller, changes status to `in_progress`, and increments both `assignment_version` and `revision`. A row lock ensures exactly one concurrent claim succeeds. A replay with the same key and request does not create another history event or increment versions. A case already assigned returns 409 `CASE_ALREADY_ASSIGNED`; a closed or otherwise non-claimable case returns 409 `CASE_NOT_CLAIMABLE`.
-- `POST /cases/{case_id}/assign` is admin-only and accepts `{"agent_id":"<uuid>","idempotency_key":"<uuid>","reason":"optional for initial assignment"}`. The target must have role `agent`. Reassignment requires a nonblank reason. It records actor, previous agent, next agent, event time, and reason; updates the assignment version and case revision; and puts an open case in `in_progress`. Closed cases cannot be assigned. Reusing an idempotency key with different request data returns 409 `IDEMPOTENCY_KEY_CONFLICT`.
+- `GET /cases` is available to authenticated passengers, agents, and admins. Passenger results remain scoped to that passenger. Agents and admins may provide `queue=waiting|assigned|mine|closed`, `q` or `tracking_code` (tracking-code or username substring), and `item_type`; search is case-insensitive and `page`/`page_size` keep the standard pagination rules. Without `queue`, support users receive all cases. For agents, `assigned` and `mine` return only that agent's open assigned cases; for admins they return all open assigned cases. `closed` returns closed cases. `waiting` includes unassigned cases with status `ai_handling` or `waiting_agent`. Support responses use `AgentCaseListResponse`/`AgentCaseSummary`, which add `passenger` and `latest_public_message` to the standard case fields.
+- Agents and admins may read any case through `GET /cases/{case_id}` so an agent can inspect a waiting case before claiming it. `AgentCaseDetail` adds passenger, trip, `assignment_version`, latest public message, and the latest reservation (active reservation first). Missing IDs return 404 `CASE_NOT_FOUND`.
+- `POST /cases/{case_id}/claim` is agent-only and accepts optional `reason` and `idempotency_key` (the legacy required-key payload remains valid). It accepts an unassigned `ai_handling` or `waiting_agent` case, assigns it to the caller, changes status to `in_progress`, increments `assignment_version` and `revision`, records `case_claimed` history, and emits assignment/status events. A row lock ensures exactly one concurrent claim succeeds. A replay with the same key and request does not create another history event, event, or revision increment. A case already assigned returns 409 `CASE_ALREADY_ASSIGNED`; a closed or otherwise non-claimable case returns 409 `CASE_NOT_CLAIMABLE`.
+- `POST /cases/{case_id}/assign` is available to admins and to the currently assigned agent. It accepts `agent_id`, optional `idempotency_key`, and `reason` (required when reassigning an already assigned case). The target must have role `agent`. Admins may assign any open case; agents may only reassign a case already assigned to them. It records actor, previous agent, next agent, event time, and reason; updates assignment version and case revision; puts an open case in `in_progress`; and emits assignment/status events. Closed cases cannot be assigned, assigning to the same agent returns 409 `CASE_ALREADY_ASSIGNED`, and reusing an idempotency key with different data returns 409 `IDEMPOTENCY_KEY_CONFLICT`.
+- `POST /cases/{case_id}/escalate` is passenger-only. It moves an `ai_handling` case to `waiting_agent`, increments `assignment_version` and `revision`, records `case_escalated` history, and emits a status event.
 - Claiming an `ai_handling` case increments the assignment version. The existing chat contract then cancels/supersedes its active AI stream; the case endpoint does not add another AI cancellation mechanism.
 - `GET /cases/{case_id}/history` is available to the currently assigned agent and to admins for read-only oversight. Other agents receive 404 `CASE_NOT_FOUND`.
 
@@ -124,26 +125,28 @@ Retry once the service is available.
   history (page starts at 1, page_size 1–100, default 10). Each item contains
   `id`, `role`, `created_at`, `content`, nullable `client_message_id`,
   `stream_status` and `can_retry`. Internal notes are excluded.
-- POST `/cases/{case_id}/messages` is agent-only and accepts
+- POST `/cases/{case_id}/messages` is agent-only and returns 201. It accepts
   `{"content":"We are checking the report","client_message_id":"<UUID>"}`.
-  Only the case's currently assigned agent may send a public reply, and only
-  while the case is `in_progress`. The reply is stored as a public `agent`
-  message with `stream_status=completed`; a repeated client ID with the same
-  sender, visibility, and content returns the original message. Reusing the ID
-  with different data returns 409 `CLIENT_MESSAGE_ID_CONFLICT`. Unassigned,
+  Only the case's currently assigned agent may send a public reply. The reply
+  is stored as a public `agent` message with `stream_status=completed` and
+  emits a `message.created` event; a repeated client ID with the same sender,
+  visibility, and content returns the original message. Reusing the ID with
+  different data returns 409 `CLIENT_MESSAGE_ID_CONFLICT`. Unassigned,
   differently assigned, or missing cases return 404 `CASE_NOT_FOUND`; a closed
-  case returns 409 `CASE_CLOSED` and another non-active case returns
-  `CASE_NOT_ACTIVE`.
+  case returns 409 `CASE_CLOSED`.
+- `GET /cases/{case_id}/support/messages` is the agent-facing alias for public
+  case history and excludes internal notes and internal messages.
 - GET `/cases/{case_id}/internal-notes` is available to agents and admins and
-  returns only internal agent notes in an independent paginated envelope,
-  oldest-first, with `id`, `author_id`, `author_username`, `content`,
+  returns only internal agent notes in an independent newest-first paginated
+  envelope with `id`, `role`, `author_id`, `author_username`, `content`,
   `created_at`, and nullable `client_message_id`. Missing cases return 404
   `CASE_NOT_FOUND`. Passenger access returns 403 `FORBIDDEN`.
-- POST `/cases/{case_id}/internal-notes` is agent-only and accepts the same
-  `content` and `client_message_id` fields as an agent public reply. Only the
-  currently assigned agent may add a note while the case is `in_progress`.
-  Notes use `role=agent` and `visibility=internal` and are never returned by
-  public message history. Admins have read-only access to this endpoint group.
+- POST `/cases/{case_id}/internal-notes` is agent-only and returns 201. It
+  accepts the same `content` and `client_message_id` fields as an agent public
+  reply. Only the currently assigned agent may add a note. Notes use
+  `role=agent` and `visibility=internal`, emit an internal `message.created`
+  event, and are never returned by public message history or sent to AI.
+  Admins have read-only access to this endpoint group.
 - POST `/cases/{case_id}/chat/stream` with
   `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
   Reuse the UUID for a transport retry. A fresh UUID creates another question.
@@ -361,8 +364,34 @@ one or more changed text fields (200), or POST `/cases/{case_id}/summary/review`
 with expected_version and decision approved or rejected (200). Changes require
 a fresh draft. Existing summaries block ordinary creation with 409.
 
-**Provisional extensions pending team confirmation** include read-only GET
-on the same summary path (200), and POST with
+The current `develop` implementation also supports read-only GET on the same
+summary path (200), and POST with
 `{"regenerate":true,"expected_version":3}` for a stale or rejected summary
-(201). This appends a new draft and retains the old row. Use the returned
-ID and version. See the [request, response and error examples](../backend/app/modules/summaries/README.md).
+(201). Regeneration appends a new draft and retains the old row. Use the
+returned ID and version. These routes are implemented in
+`backend/app/modules/summaries/router.py`; see the [request, response and error
+examples](../backend/app/modules/summaries/README.md). Summary routes do not emit
+realtime events; realtime clients refresh summaries through the REST endpoints.
+
+## Support agent panel
+
+The support endpoints use the same cookie authentication and Origin checks as
+other protected routes. Agents work the panel while admins retain read-only
+oversight plus assignment permission as described above.
+
+- `GET /cases` returns `AgentCaseListResponse` for support users with
+  `passenger`, `latest_public_message`, and the standard case fields. Query
+  filters: `queue=waiting|assigned|mine|closed`, `q`/`tracking_code`, and
+  `item_type`; pagination uses `page` and `page_size`.
+- `GET /cases/{case_id}` returns `AgentCaseDetail` for support users with the
+  passenger, trip, `assignment_version`, latest public message, and latest
+  reservation (active reservation first).
+- `GET /cases/{case_id}/support/messages` returns public message history
+  newest-first for agents; internal notes are excluded.
+- `GET /found-reports/{report_id}/matches` returns deterministic candidate
+  case scores and field-level reasons for a found report. It includes
+  unmatched open cases with score zero and never includes `private_marker`.
+- Existing reservation, cancellation, handover, close, history, summary, and
+  found-item endpoints keep their documented contracts with realtime events
+  emitted where documented in the realtime section.
+

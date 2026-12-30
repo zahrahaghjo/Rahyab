@@ -1,6 +1,7 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -9,22 +10,23 @@ from app.core.exceptions import AppException
 from app.models.case import Case, generate_tracking_code
 from app.models.case_history import CaseHistory
 from app.models.message import Message
+from app.models.reservation import Reservation
 from app.models.trip import Trip
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.modules.cases.schemas import (
+    AgentCaseDetail,
+    AgentCaseListResponse,
+    AgentCaseSummary,
+    AssignRequest,
     CaseCreateRequest,
     CaseDetailResponse,
-    CaseQueue,
     CaseListResponse,
     CaseSummary,
-    PersonSummary,
     OperatorResponse,
-    SupportCaseDetailResponse,
-    SupportCaseListResponse,
-    SupportCaseSummary,
 )
 from app.modules.events.service import record_event
+from app.modules.reservations.schemas import ReservationResponse
 from app.modules.trips.schemas import TripResponse, VehicleResponse
 
 ITEM_TYPE_TITLES = {
@@ -234,205 +236,210 @@ async def list_passenger_cases(
     )
 
 
-async def get_passenger_case(
-    session: AsyncSession,
-    passenger_id: UUID,
-    case_id: UUID,
-) -> CaseDetailResponse:
-    result = await session.execute(
-        select(Case, User, Trip, Vehicle)
-        .outerjoin(User, Case.assigned_agent_id == User.id)
-        .join(Trip, Case.trip_id == Trip.id)
-        .join(Vehicle, Trip.vehicle_id == Vehicle.id)
-        .where(
-            Case.id == case_id,
-            Case.passenger_id == passenger_id,
-            Trip.passenger_id == passenger_id,
-        )
-    )
-    row = result.one_or_none()
-    if row is None:
-        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
-    case, agent, trip, vehicle = row
-    return _case_detail(case, agent, trip, vehicle)
-
-
-def _support_case_summary(
-    case: Case, passenger: User, agent: User | None
-) -> SupportCaseSummary:
-    return SupportCaseSummary(
-        **_case_summary(case, agent).model_dump(),
-        passenger=PersonSummary(id=passenger.id, username=passenger.username),
+def _reservation_response(
+    reservation: Reservation, case_revision: int
+) -> ReservationResponse:
+    return ReservationResponse(
+        id=reservation.id,
+        found_item_id=reservation.found_item_id,
+        found_report_id=reservation.found_report_id,
+        case_id=reservation.case_id,
+        case_revision=case_revision,
+        agent_id=reservation.agent_id,
+        status=reservation.status,
+        reason=reservation.reason,
+        cancelled_reason=reservation.cancelled_reason,
+        reserved_at=reservation.reserved_at,
+        cancelled_at=reservation.cancelled_at,
+        delivered_at=reservation.delivered_at,
     )
 
 
-def _support_case_detail(
+def _agent_case_summary(
     case: Case,
-    passenger: User,
     agent: User | None,
-    trip: Trip,
-    vehicle: Vehicle,
-) -> SupportCaseDetailResponse:
-    return SupportCaseDetailResponse(
-        **_support_case_summary(case, passenger, agent).model_dump(),
-        trip=_trip_response(trip, vehicle),
+    passenger: User,
+    latest_public_message: str | None,
+) -> AgentCaseSummary:
+    return AgentCaseSummary(
+        **_case_summary(case, agent).model_dump(),
+        passenger=OperatorResponse.model_validate(passenger),
+        latest_public_message=latest_public_message,
     )
 
 
-async def list_support_cases(
+def _latest_public_message_expression():
+    return (
+        select(Message.content)
+        .where(Message.case_id == Case.id, Message.visibility == "public")
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(1)
+        .correlate(Case)
+        .scalar_subquery()
+    )
+
+
+async def list_agent_cases(
     session: AsyncSession,
-    *,
-    actor: User,
-    queue: CaseQueue | None,
-    tracking_code: str | None,
-    item_type: str | None,
+    agent_id: UUID,
     page: int,
     page_size: int,
-) -> SupportCaseListResponse:
-    conditions = []
+    queue: str | None,
+    tracking_code: str | None,
+    item_type: str | None,
+    actor_role: str = "agent",
+) -> AgentCaseListResponse:
+    filters = []
     if queue == "waiting":
-        conditions.extend(
+        filters.extend(
             [
-                Case.status.in_(("ai_handling", "waiting_agent")),
                 Case.assigned_agent_id.is_(None),
+                Case.status.in_(("ai_handling", "waiting_agent")),
             ]
         )
-    elif queue == "assigned":
-        conditions.append(Case.status == "in_progress")
-        if actor.role == "agent":
-            conditions.append(Case.assigned_agent_id == actor.id)
-        else:
-            conditions.append(Case.assigned_agent_id.is_not(None))
+    elif queue in ("mine", "assigned"):
+        filters.append(Case.assigned_agent_id.is_not(None))
+        filters.append(Case.status != "closed")
+        if actor_role == "agent":
+            filters.append(Case.assigned_agent_id == agent_id)
     elif queue == "closed":
-        conditions.append(Case.status == "closed")
+        filters.append(Case.status == "closed")
+    elif queue is not None:
+        raise AppException(422, "VALIDATION_ERROR", "Invalid queue filter")
 
     if tracking_code and tracking_code.strip():
-        conditions.append(Case.tracking_code.ilike(f"%{tracking_code.strip()}%"))
+        pattern = f"%{tracking_code.strip()}%"
+        filters.append(
+            or_(
+                Case.tracking_code.ilike(pattern),
+                User.username.ilike(pattern),
+            )
+        )
     if item_type and item_type.strip():
-        conditions.append(func.lower(Case.item_type) == item_type.strip().lower())
+        filters.append(Case.item_type.ilike(item_type.strip()))
 
-    total = await session.scalar(
-        select(func.count()).select_from(Case).where(*conditions)
+    assigned_agent = aliased(User)
+    base = (
+        select(Case, assigned_agent, User, _latest_public_message_expression())
+        .join(User, Case.passenger_id == User.id)
+        .outerjoin(assigned_agent, Case.assigned_agent_id == assigned_agent.id)
+        .where(*filters)
     )
-    passenger = aliased(User)
-    agent = aliased(User)
-    rows = await session.execute(
-        select(Case, passenger, agent)
-        .join(passenger, Case.passenger_id == passenger.id)
-        .outerjoin(agent, Case.assigned_agent_id == agent.id)
-        .where(*conditions)
-        .order_by(Case.updated_at.desc(), Case.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+    total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(Case)
+            .join(User, Case.passenger_id == User.id)
+            .where(*filters)
+        )
+        or 0
     )
-    return SupportCaseListResponse(
+    rows = (
+        await session.execute(
+            base.order_by(Case.updated_at.desc(), Case.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).all()
+    return AgentCaseListResponse(
         items=[
-            _support_case_summary(case, passenger_user, assigned_agent)
-            for case, passenger_user, assigned_agent in rows.all()
+            _agent_case_summary(case, agent, passenger, latest)
+            for case, agent, passenger, latest in rows
         ],
-        total=total or 0,
+        total=total,
         page=page,
         page_size=page_size,
     )
 
 
-async def get_support_case(
-    session: AsyncSession, case_id: UUID
-) -> SupportCaseDetailResponse:
-    passenger = aliased(User)
-    agent = aliased(User)
+async def get_agent_case(
+    session: AsyncSession,
+    case_id: UUID,
+) -> AgentCaseDetail:
+    assigned_agent = aliased(User)
+    latest = _latest_public_message_expression()
     row = (
         await session.execute(
-            select(Case, passenger, agent, Trip, Vehicle)
-            .join(passenger, Case.passenger_id == passenger.id)
-            .outerjoin(agent, Case.assigned_agent_id == agent.id)
+            select(Case, assigned_agent, User, Trip, Vehicle, latest)
+            .join(User, Case.passenger_id == User.id)
+            .outerjoin(assigned_agent, Case.assigned_agent_id == assigned_agent.id)
             .join(Trip, Case.trip_id == Trip.id)
             .join(Vehicle, Trip.vehicle_id == Vehicle.id)
-            .where(Case.id == case_id, Trip.passenger_id == Case.passenger_id)
+            .where(Case.id == case_id)
         )
     ).one_or_none()
     if row is None:
         raise AppException(404, "CASE_NOT_FOUND", "Case not found")
-    case, passenger_user, assigned_agent, trip, vehicle = row
-    return _support_case_detail(
-        case, passenger_user, assigned_agent, trip, vehicle
+    case, agent, passenger, trip, vehicle, latest_message = row
+    reservation = await session.scalar(
+        select(Reservation)
+        .where(Reservation.case_id == case.id)
+        .order_by(Reservation.status == "active", Reservation.reserved_at.desc())
+        .limit(1)
+    )
+    summary = _agent_case_summary(case, agent, passenger, latest_message)
+    return AgentCaseDetail(
+        **summary.model_dump(),
+        trip=_trip_response(trip, vehicle),
+        assignment_version=case.assignment_version,
+        reservation=(
+            _reservation_response(reservation, case.revision)
+            if reservation is not None
+            else None
+        ),
     )
 
 
-def _operation_key(operation: str, key: UUID) -> str:
-    return f"{operation}:{key}"
-
-
-async def _locked_case(session: AsyncSession, case_id: UUID) -> Case:
-    case = await session.scalar(
-        select(Case).where(Case.id == case_id).with_for_update()
-    )
-    if case is None:
-        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
-    return case
-
-
-async def _case_operation_replay(
-    session: AsyncSession,
-    *,
-    case: Case,
-    key: str,
-    event_type: str | tuple[str, ...],
-    actor_id: UUID,
-    to_agent_id: UUID,
-    reason: str | None,
-) -> CaseSummary | None:
-    previous = await session.scalar(
+async def _history_by_key(
+    session: AsyncSession, case_id: UUID, key: str
+) -> CaseHistory | None:
+    return await session.scalar(
         select(CaseHistory).where(
-            CaseHistory.case_id == case.id,
-            CaseHistory.idempotency_key == key,
+            CaseHistory.case_id == case_id, CaseHistory.idempotency_key == key
         )
     )
-    if previous is None:
-        return None
-    if (
-        previous.event_type not in (event_type if isinstance(event_type, tuple) else (event_type,))
-        or previous.actor_id != actor_id
-        or previous.to_agent_id != to_agent_id
-        or previous.reason != reason
-    ):
-        raise AppException(
-            409,
-            "IDEMPOTENCY_KEY_CONFLICT",
-            "Idempotency key was already used with different request data.",
-        )
-    assigned_agent = await _assigned_agent(session, case)
-    return _case_summary(case, assigned_agent)
 
 
 async def claim_case(
     session: AsyncSession,
-    *,
     case_id: UUID,
-    agent: User,
-    idempotency_key: UUID,
-) -> CaseSummary:
-    agent_id = agent.id
+    agent_id: UUID,
+    reason: str | None = None,
+    idempotency_key: UUID | None = None,
+) -> AgentCaseDetail:
     await session.rollback()
+    key = f"claim:{idempotency_key}" if idempotency_key else None
     try:
-        case = await _locked_case(session, case_id)
-        key = _operation_key("claim", idempotency_key)
-        replay = await _case_operation_replay(
-            session,
-            case=case,
-            key=key,
-            event_type="case_claimed",
-            actor_id=agent_id,
-            to_agent_id=agent_id,
-            reason=None,
+        case = await session.scalar(
+            select(Case).where(Case.id == case_id).with_for_update()
         )
-        if replay is not None:
+        if case is None:
+            raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+        if key is not None:
+            previous = await _history_by_key(session, case_id, key)
+            if previous is not None:
+                if (
+                    previous.event_type != "case_claimed"
+                    or previous.actor_id != agent_id
+                    or previous.to_agent_id != agent_id
+                    or previous.reason != reason
+                ):
+                    raise AppException(
+                        409,
+                        "IDEMPOTENCY_KEY_CONFLICT",
+                        "Idempotency key was already used for a different request.",
+                    )
+                await session.rollback()
+                return await get_agent_case(session, case_id)
+        if case.assigned_agent_id == agent_id:
             await session.rollback()
-            return replay
+            return await get_agent_case(session, case_id)
         if case.assigned_agent_id is not None:
-            raise AppException(409, "CASE_ALREADY_ASSIGNED", "Case is already assigned")
+            raise AppException(
+                409, "CASE_ALREADY_ASSIGNED", "Case is already assigned to another agent"
+            )
         if case.status not in ("ai_handling", "waiting_agent"):
-            raise AppException(409, "CASE_NOT_CLAIMABLE", "Case is not waiting for an agent")
+            raise AppException(409, "CASE_NOT_CLAIMABLE", "Case cannot be claimed")
 
         previous_agent_id = case.assigned_agent_id
         previous_status = case.status
@@ -440,13 +447,16 @@ async def claim_case(
         case.status = "in_progress"
         case.assignment_version += 1
         case.revision += 1
+        case.updated_at = datetime.now(timezone.utc)
         session.add(
             CaseHistory(
                 case_id=case.id,
                 actor_id=agent_id,
+                from_agent_id=None,
                 to_agent_id=agent_id,
                 event_type="case_claimed",
                 idempotency_key=key,
+                reason=reason,
             )
         )
         await session.flush()
@@ -474,12 +484,13 @@ async def claim_case(
                 event_type="case.status_changed",
                 payload={"status": case.status, "revision": case.revision},
             )
-        response = _case_summary(case, assigned_agent)
         await session.commit()
-        return response
+        return await get_agent_case(session, case_id)
     except IntegrityError:
         await session.rollback()
-        raise AppException(409, "CASE_ALREADY_ASSIGNED", "Case assignment changed") from None
+        raise AppException(
+            409, "CASE_ALREADY_ASSIGNED", "Case assignment changed"
+        ) from None
     except Exception:
         if session.in_transaction():
             await session.rollback()
@@ -488,56 +499,79 @@ async def claim_case(
 
 async def assign_case(
     session: AsyncSession,
-    *,
     case_id: UUID,
-    target_agent_id: UUID,
     actor: User,
-    idempotency_key: UUID,
-    reason: str | None,
-) -> CaseSummary:
+    payload: AssignRequest,
+) -> AgentCaseDetail:
     actor_id = actor.id
+    actor_role = actor.role
     await session.rollback()
+    key = f"assign:{payload.idempotency_key}" if payload.idempotency_key else None
     try:
-        case = await _locked_case(session, case_id)
-        target_agent = await session.get(User, target_agent_id)
-        if target_agent is None or target_agent.role != "agent":
-            raise AppException(404, "AGENT_NOT_FOUND", "Agent not found")
-
-        key = _operation_key("assign", idempotency_key)
-        replay = await _case_operation_replay(
-            session,
-            case=case,
-            key=key,
-            event_type=("case_assigned", "case_reassigned"),
-            actor_id=actor_id,
-            to_agent_id=target_agent.id,
-            reason=reason,
+        case = await session.scalar(
+            select(Case).where(Case.id == case_id).with_for_update()
         )
-        if replay is not None:
-            await session.rollback()
-            return replay
+        if case is None:
+            raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+        if key is not None:
+            previous = await _history_by_key(session, case_id, key)
+            if previous is not None:
+                if (
+                    previous.event_type not in ("case_assigned", "case_reassigned")
+                    or previous.actor_id != actor_id
+                    or previous.to_agent_id != payload.agent_id
+                    or previous.reason != payload.reason
+                ):
+                    raise AppException(
+                        409,
+                        "IDEMPOTENCY_KEY_CONFLICT",
+                        "Idempotency key was already used for a different request.",
+                    )
+                await session.rollback()
+                return await get_agent_case(session, case_id)
+        if actor_role == "agent":
+            if case.assigned_agent_id is None:
+                raise AppException(
+                    403,
+                    "FORBIDDEN",
+                    "You do not have permission to access this resource",
+                )
+            if case.assigned_agent_id != actor_id:
+                raise AppException(404, "CASE_NOT_FOUND", "Case not found")
         if case.status == "closed":
-            raise AppException(409, "CASE_NOT_ASSIGNABLE", "Closed cases cannot be assigned")
-        if case.assigned_agent_id == target_agent.id:
-            raise AppException(409, "CASE_ALREADY_ASSIGNED", "Case is already assigned to this agent")
-        if case.assigned_agent_id is not None and reason is None:
-            raise AppException(422, "REASSIGNMENT_REASON_REQUIRED", "A reason is required when reassigning a case")
+            raise AppException(409, "CASE_NOT_ASSIGNABLE", "Case is closed")
+        if case.assigned_agent_id == payload.agent_id:
+            raise AppException(
+                409,
+                "CASE_ALREADY_ASSIGNED",
+                "Case is already assigned to this agent",
+            )
+        target = await session.get(User, payload.agent_id)
+        if target is None or target.role != "agent":
+            raise AppException(404, "AGENT_NOT_FOUND", "Support agent not found")
+        if case.assigned_agent_id is not None and not payload.reason:
+            raise AppException(
+                422,
+                "REASSIGNMENT_REASON_REQUIRED",
+                "A reason is required when reassigning a case",
+            )
 
         previous_agent_id = case.assigned_agent_id
         previous_status = case.status
-        case.assigned_agent_id = target_agent.id
+        case.assigned_agent_id = target.id
         case.status = "in_progress"
         case.assignment_version += 1
         case.revision += 1
+        case.updated_at = datetime.now(timezone.utc)
         session.add(
             CaseHistory(
                 case_id=case.id,
                 actor_id=actor_id,
                 from_agent_id=previous_agent_id,
-                to_agent_id=target_agent.id,
+                to_agent_id=target.id,
                 event_type="case_reassigned" if previous_agent_id else "case_assigned",
                 idempotency_key=key,
-                reason=reason,
+                reason=payload.reason,
             )
         )
         await session.flush()
@@ -548,8 +582,8 @@ async def assign_case(
             event_type="case.assignment_changed",
             payload={
                 "assigned_agent": {
-                    "id": str(target_agent.id),
-                    "username": target_agent.username,
+                    "id": str(target.id),
+                    "username": target.username,
                 },
                 "previous_assigned_agent_id": (
                     str(previous_agent_id) if previous_agent_id else None
@@ -564,13 +598,131 @@ async def assign_case(
                 event_type="case.status_changed",
                 payload={"status": case.status, "revision": case.revision},
             )
-        response = _case_summary(case, target_agent)
         await session.commit()
-        return response
+        return await get_agent_case(session, case_id)
     except IntegrityError:
         await session.rollback()
-        raise AppException(409, "CASE_ASSIGNMENT_CONFLICT", "Case assignment changed") from None
+        raise AppException(
+            409, "CASE_ASSIGNMENT_CONFLICT", "Case assignment changed"
+        ) from None
     except Exception:
         if session.in_transaction():
             await session.rollback()
         raise
+
+
+async def escalate_case(
+    session: AsyncSession,
+    case_id: UUID,
+    passenger_id: UUID,
+    reason: str | None = None,
+    idempotency_key: UUID | None = None,
+) -> CaseSummary:
+    await session.rollback()
+    key = f"escalate:{idempotency_key}" if idempotency_key else None
+    try:
+        case = await session.scalar(
+            select(Case)
+            .where(Case.id == case_id, Case.passenger_id == passenger_id)
+            .with_for_update()
+        )
+        if case is None:
+            raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+        if key is not None:
+            previous = await _history_by_key(session, case_id, key)
+            if previous is not None:
+                if (
+                    previous.event_type != "case_escalated"
+                    or previous.actor_id != passenger_id
+                    or previous.reason != reason
+                ):
+                    raise AppException(
+                        409,
+                        "IDEMPOTENCY_KEY_CONFLICT",
+                        "Idempotency key was already used for a different request.",
+                    )
+                case_id_value = case.id
+                await session.rollback()
+                return await _passenger_case_summary(
+                    session, passenger_id, case_id_value
+                )
+        if case.status == "waiting_agent":
+            case_id_value = case.id
+            await session.rollback()
+            return await _passenger_case_summary(session, passenger_id, case_id_value)
+        if case.status != "ai_handling" or case.assigned_agent_id is not None:
+            raise AppException(409, "CASE_NOT_ACTIVE", "Case cannot be escalated")
+
+        case.status = "waiting_agent"
+        case.assignment_version += 1
+        case.revision += 1
+        case.updated_at = datetime.now(timezone.utc)
+        session.add(
+            CaseHistory(
+                case_id=case.id,
+                actor_id=passenger_id,
+                event_type="case_escalated",
+                idempotency_key=key,
+                reason=reason,
+            )
+        )
+        await session.flush()
+        await session.refresh(case)
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
+        )
+        await session.commit()
+        return _case_summary(case, None)
+    except Exception:
+        if session.in_transaction():
+            await session.rollback()
+        raise
+
+
+async def list_agents(session: AsyncSession) -> list[OperatorResponse]:
+    rows = await session.scalars(
+        select(User).where(User.role == "agent").order_by(User.username, User.id)
+    )
+    return [OperatorResponse.model_validate(row) for row in rows]
+
+
+async def _passenger_case_summary(
+    session: AsyncSession, passenger_id: UUID, case_id: UUID
+) -> CaseSummary:
+    row = (
+        await session.execute(
+            select(Case, User)
+            .outerjoin(User, Case.assigned_agent_id == User.id)
+            .where(Case.id == case_id, Case.passenger_id == passenger_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+    case, agent = row
+    return _case_summary(case, agent)
+
+
+async def get_passenger_case(
+    session: AsyncSession,
+    passenger_id: UUID,
+    case_id: UUID,
+) -> CaseDetailResponse:
+    result = await session.execute(
+        select(Case, User, Trip, Vehicle)
+        .outerjoin(User, Case.assigned_agent_id == User.id)
+        .join(Trip, Case.trip_id == Trip.id)
+        .join(Vehicle, Trip.vehicle_id == Vehicle.id)
+        .where(
+            Case.id == case_id,
+            Case.passenger_id == passenger_id,
+            Trip.passenger_id == passenger_id,
+        )
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+    case, agent, trip, vehicle = row
+    return _case_detail(case, agent, trip, vehicle)

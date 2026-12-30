@@ -2,7 +2,7 @@
 
 RahYab is a team project for managing passenger lost-item cases. Passengers report a missing item against a trip; support agents review the conversation and driver reports, reserve a matching physical item, and record handover. The key correctness requirement is that one physical item cannot be reserved for two cases.
 
-> **Current status:** this repository is a runnable starter foundation. The database models and initial migration exist, but the business APIs, authentication, AI workflow, matching, and reservation operations are not yet implemented. Documentation describes the target and must not be treated as proof that a feature is complete.
+> **Current status (merge of `develop` into `feature/realtime-sync`):** the backend contains implemented auth, trips, passenger/support case and chat, AI summary, found-item/report/merge/match, reservation/handover, and transactional realtime events with authenticated SSE delivery. The support dashboard is wired to backend APIs (with short polling plus realtime refresh), and the seed includes the required demo accounts and cases. See the source and `docs/TEST_PLAN.md`; `RESULTS.md` remains the place for verified acceptance outcomes.
 
 ## Documentation
 
@@ -10,7 +10,7 @@ RahYab is a team project for managing passenger lost-item cases. Passengers repo
 - [`docs/README.md`](docs/README.md) — documentation index
 - [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md) — project scope
 - [`docs/REQUIREMENTS_MATRIX.md`](docs/REQUIREMENTS_MATRIX.md) — traceability to the supplied project brief
-- [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) — target HTTP/SSE contract; proposed endpoints are labeled
+- [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) — shared HTTP/SSE contract; target-only behavior is labeled
 - [`docs/ERD.md`](docs/ERD.md) — current models and recommended schema gaps
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture and transaction decisions
 - [`docs/MODULE_MAP.md`](docs/MODULE_MAP.md) — module boundaries and ownership
@@ -106,7 +106,7 @@ Pytest discovers tests under `tests/`; `pyproject.toml` configures the backend i
 
 ## Migrations and seed data
 
-The starter migration creates the current schema. Apply migrations from `backend/` with:
+The Alembic revision chain builds the current schema; apply all revisions from `backend/` with:
 
 ```bash
 alembic upgrade head
@@ -119,19 +119,18 @@ alembic revision --autogenerate -m "describe_change"
 alembic upgrade head
 ```
 
-**Temporary test seed:** after applying migrations, run this from `backend/`:
+**Demo seed:** after applying migrations, run this from `backend/`:
 
 ```bash
 python seed.py
 ```
 
-Temporary local test account:
+Seed accounts:
 
-- Username: `test-passenger`
-- Password: `test-passenger-password`
-- Role: `passenger`
+- Passengers: `passenger-a` / `passenger-a-password`, `passenger-b` / `passenger-b-password`
+- Support agents: `agent-a` / `agent-a-password`, `agent-b` / `agent-b-password`
 
-The seed is idempotent and resets the temporary account's password and role when run again. It also seeds one vehicle and two sample trips for `test-passenger`: one completed trip and one active trip. The full seed (two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case) is still not implemented.
+The seed is idempotent. It resets account passwords and roles, and creates shared-vehicle trips at 19:24 and 19:51 UTC, one different-vehicle trip for each passenger, four independent passenger chats, one additional closed case, and one free driver report with a private marker.
 
 ## Architecture
 
@@ -159,7 +158,7 @@ flowchart TD
     AI -->|SSE| Web
 ```
 
-This diagram describes the intended architecture, not necessarily existing module/function names. For final delivery, replace generic service labels with the actual paths and functions and document the implemented handover route from UI through the transaction to the passenger confirmation. The modular monolith is preferred over separate services because handover must atomically change reservation, item, case, history, and passenger-visible message; the small project does not justify distributed transaction complexity. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the rationale and evidence requirement.
+The diagram shows the current modular-monolith shape, not proof that every UI flow is connected. The backend handover transaction is owned by `backend/app/modules/reservations/service.py`; it coordinates reservation, item, case, history, and the passenger-visible confirmation. Realtime events are written to a transactional outbox and delivered over authenticated SSE at `GET /events/stream`. The modular monolith keeps handover within one database transaction. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design rationale.
 
 ## Trello workstreams
 
@@ -194,7 +193,7 @@ See [`docs/CONCURRENCY_AND_IDEMPOTENCY.md`](docs/CONCURRENCY_AND_IDEMPOTENCY.md)
 
 ## Tests and final delivery
 
-The required acceptance scenarios and database assertions are listed in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md). The current repository does not yet provide the complete project test suite or seed workflow. Add tests that issue overlapping requests for concurrency cases and verify persisted database state, not only HTTP responses.
+The required acceptance scenarios and database assertions are listed in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md). The repository has backend and AI tests, but that alone does not establish that every brief acceptance scenario is implemented or passing. The required full seed workflow is not yet present. Add tests that issue overlapping requests for concurrency cases and verify persisted database state, not only HTTP responses.
 
 Before final submission:
 

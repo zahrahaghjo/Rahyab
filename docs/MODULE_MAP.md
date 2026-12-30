@@ -1,6 +1,6 @@
 # Module map
 
-This is the intended target layout. Several module directories currently contain only placeholders; a directory is not evidence that its feature is implemented.
+This maps the current layout and ownership boundaries. Backend modules listed below contain code, and the support dashboard is integrated with the case, chat, reservation, summary, and found-item APIs; module presence alone still does not prove every brief behavior is verified.
 
 | Domain | Backend location | Frontend location | Owns |
 |---|---|---|---|
@@ -12,7 +12,7 @@ This is the intended target layout. Several module directories currently contain
 | Found items and reports | `backend/app/modules/found_items/` | `frontend/src/features/lost-items/` | physical item, driver report, matching, merge |
 | Reservations | `backend/app/modules/reservations/` | `frontend/src/features/reservations/` | reserve, cancel, handover |
 | AI | `backend/app/ai/` | consumed by chat/case features | provider interface, mock, prompts, token estimator |
-| Summaries | `backend/app/modules/summaries/` (recommended) | case/support UI | summary generation, review, staleness |
+| Summaries | `backend/app/modules/summaries/` | case/support UI | summary generation, review, staleness |
 
 ## Service ownership
 
@@ -23,3 +23,9 @@ This is the intended target layout. Several module directories currently contain
 - AI adapter: provider calls, deterministic test mock and usage metrics; it must not bypass domain services.
 
 Cross-module workflows call the service that owns the state transition. For example, case closure without handover calls the reservations service to release an active reservation within the coordinated transaction.
+
+## Current integration notes
+
+- Auth, passenger and support cases/chat, found-item and report operations, reservations, summaries, and realtime events are registered in `backend/app/api/v1/router.py`.
+- Support-agent queues, case workspace, assignment, replies, internal notes, reservations, matches, and summaries are wired through `frontend/src/api/supportCasesApi.ts` and related API modules.
+- The realtime outbox (`app.modules.events`) and `GET /events/stream` deliver assignment, status, case-creation, and message events to authenticated clients; support pages also poll as a fallback.

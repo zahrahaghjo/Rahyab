@@ -141,7 +141,7 @@ async def test_assigned_agent_reply_is_public_and_idempotent(
     payload = {"content": "We are checking", "client_message_id": str(uuid4())}
     first = await client.post(url, json=payload)
     replay = await client.post(url, json=payload)
-    assert first.status_code == replay.status_code == 200
+    assert first.status_code == replay.status_code == 201
     assert first.json()["id"] == replay.json()["id"]
     assert first.json()["role"] == "agent"
     assert first.json()["content"] == payload["content"]
@@ -202,7 +202,7 @@ async def test_internal_notes_are_separate_agent_written_and_admin_read_only(
     add_url = f"/api/v1/cases/{case_id}/internal-notes"
     payload = {"content": "Check depot inventory", "client_message_id": str(uuid4())}
     created = await client.post(add_url, json=payload)
-    assert created.status_code == 200
+    assert created.status_code == 201
     assert created.json()["author_username"] == "chat-agent"
 
     notes = await client.get(add_url)
@@ -257,13 +257,13 @@ async def test_agent_reply_and_internal_note_emit_events_without_replay_duplicat
     reply_url = f"/api/v1/cases/{case_id}/messages"
     first_reply = await client.post(reply_url, json=reply_payload)
     replay_reply = await client.post(reply_url, json=reply_payload)
-    assert first_reply.status_code == replay_reply.status_code == 200
+    assert first_reply.status_code == replay_reply.status_code == 201
 
     note_payload = {"content": "Private note", "client_message_id": str(uuid4())}
     note_url = f"/api/v1/cases/{case_id}/internal-notes"
     first_note = await client.post(note_url, json=note_payload)
     replay_note = await client.post(note_url, json=note_payload)
-    assert first_note.status_code == replay_note.status_code == 200
+    assert first_note.status_code == replay_note.status_code == 201
 
     async with session_factory() as session:
         events = list(

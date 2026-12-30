@@ -9,24 +9,26 @@ from app.database.session import get_session
 from app.models.user import User
 from app.modules.auth.dependencies import CurrentUser, require_roles
 from app.modules.cases.schemas import (
-    AssignCaseRequest,
-    CaseQueue,
+    AgentCaseDetail,
+    AgentCaseListResponse,
+    AssignRequest,
     CaseCreateRequest,
     CaseDetailResponse,
     CaseListResponse,
+    CaseQueue,
     CaseSummary,
-    ClaimCaseRequest,
-    SupportCaseDetailResponse,
-    SupportCaseListResponse,
+    ClaimRequest,
+    EscalateRequest,
 )
 from app.modules.cases.service import (
     assign_case,
     claim_case,
     create_case,
+    escalate_case,
+    get_agent_case,
     get_passenger_case,
-    get_support_case,
+    list_agent_cases,
     list_passenger_cases,
-    list_support_cases,
 )
 
 router = APIRouter(
@@ -36,7 +38,9 @@ router = APIRouter(
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
 PassengerDependency = Annotated[User, Depends(require_roles("passenger"))]
 AgentDependency = Annotated[User, Depends(require_roles("agent"))]
-AdminDependency = Annotated[User, Depends(require_roles("admin"))]
+AssignActorDependency = Annotated[
+    User, Depends(require_roles("agent", "admin"))
+]
 
 
 @router.post("", response_model=CaseSummary, status_code=201)
@@ -48,67 +52,81 @@ async def create_case_endpoint(
     return await create_case(session, passenger.id, payload)
 
 
-@router.get("", response_model=SupportCaseListResponse | CaseListResponse)
+@router.get("", response_model=CaseListResponse | AgentCaseListResponse)
 async def list_cases(
     session: SessionDependency,
     user: CurrentUser,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 10,
     queue: CaseQueue | None = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
     tracking_code: Annotated[str | None, Query(max_length=50)] = None,
     item_type: Annotated[str | None, Query(max_length=100)] = None,
-) -> SupportCaseListResponse | CaseListResponse:
+) -> CaseListResponse | AgentCaseListResponse:
     if user.role == "passenger":
         return await list_passenger_cases(session, user.id, page, page_size)
-    return await list_support_cases(
+    return await list_agent_cases(
         session,
-        actor=user,
+        user.id,
+        page,
+        page_size,
         queue=queue,
-        tracking_code=tracking_code,
+        tracking_code=q or tracking_code,
         item_type=item_type,
-        page=page,
-        page_size=page_size,
+        actor_role=user.role,
     )
 
 
-@router.get("/{case_id}", response_model=SupportCaseDetailResponse | CaseDetailResponse)
+@router.get("/{case_id}", response_model=CaseDetailResponse | AgentCaseDetail)
 async def get_case(
     case_id: UUID,
     session: SessionDependency,
     user: CurrentUser,
-) -> SupportCaseDetailResponse | CaseDetailResponse:
+) -> CaseDetailResponse | AgentCaseDetail:
     if user.role == "passenger":
         return await get_passenger_case(session, user.id, case_id)
-    return await get_support_case(session, case_id)
+    return await get_agent_case(session, case_id)
 
 
-@router.post("/{case_id}/claim", response_model=CaseSummary)
+@router.post("/{case_id}/claim", response_model=AgentCaseDetail)
 async def claim_case_endpoint(
     case_id: UUID,
-    payload: ClaimCaseRequest,
     session: SessionDependency,
     agent: AgentDependency,
-) -> CaseSummary:
+    body: ClaimRequest | None = None,
+) -> AgentCaseDetail:
+    payload = body or ClaimRequest()
     return await claim_case(
         session,
-        case_id=case_id,
-        agent=agent,
+        case_id,
+        agent.id,
+        reason=payload.reason,
         idempotency_key=payload.idempotency_key,
     )
 
 
-@router.post("/{case_id}/assign", response_model=CaseSummary)
+@router.post("/{case_id}/assign", response_model=AgentCaseDetail)
 async def assign_case_endpoint(
     case_id: UUID,
-    payload: AssignCaseRequest,
+    body: AssignRequest,
     session: SessionDependency,
-    admin: AdminDependency,
+    actor: AssignActorDependency,
+) -> AgentCaseDetail:
+    return await assign_case(session, case_id, actor, body)
+
+
+@router.post("/{case_id}/escalate", response_model=CaseSummary)
+async def escalate_case_endpoint(
+    case_id: UUID,
+    session: SessionDependency,
+    passenger: PassengerDependency,
+    body: EscalateRequest | None = None,
 ) -> CaseSummary:
-    return await assign_case(
+    payload = body or EscalateRequest()
+    return await escalate_case(
         session,
-        case_id=case_id,
-        target_agent_id=payload.agent_id,
-        actor=admin,
-        idempotency_key=payload.idempotency_key,
+        case_id,
+        passenger.id,
         reason=payload.reason,
+        idempotency_key=payload.idempotency_key,
     )

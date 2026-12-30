@@ -24,11 +24,12 @@ export interface MessageListResponse {
 
 export interface InternalNote {
   id: string;
-  author_id: string;
-  author_username: string;
+  role: MessageRole;
+  author_id?: string | null;
   content: string;
   created_at: string;
   client_message_id: string | null;
+  author_username: string | null;
 }
 
 export interface InternalNoteListResponse {

@@ -1,100 +1,102 @@
+import { Filter, LoaderCircle, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Filter, Search } from 'lucide-react';
 
-import { useGetCasesQuery } from '../api/casesApi';
+import { getApiErrorMessage } from '../api/apiError';
+import {
+  useClaimCaseMutation,
+  useGetAgentCasesQuery,
+} from '../api/supportCasesApi';
 import { Card } from '../components/common/Card';
-import { ErrorState } from '../components/common/ErrorState';
-import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
 import { AgentCaseQueue } from '../features/cases/components/AgentCaseQueue';
+import type { AgentQueue } from '../features/cases/components/AgentCaseQueue';
 import {
   agentItemTypeLabels,
   agentQueueLabels,
 } from '../features/cases/agentFixtures';
-import type { AgentCaseFixture, AgentQueue } from '../features/cases/agentFixtures';
-import type { CaseSummary, ItemType } from '../features/cases/types';
+import type { ItemType } from '../features/cases/types';
+import { useRealtimeEvent, useRealtimeResync } from '../features/realtime';
 
 const queueOrder: AgentQueue[] = ['waiting', 'assigned', 'closed'];
 
 const queueDescriptions: Record<AgentQueue, string> = {
   waiting: 'پرونده‌هایی که هنوز به کارشناس ارجاع نشده‌اند.',
-  assigned: 'پرونده‌هایی که به شما ارجاع شده‌اند.',
+  assigned: 'پرونده‌های باز که به شما ارجاع شده‌اند.',
   closed: 'پرونده‌هایی که رسیدگی به آن‌ها پایان یافته است.',
 };
 
-function toAgentCase(item: CaseSummary, queue: AgentQueue): AgentCaseFixture {
-  return {
-    id: item.id,
-    tracking_code: item.tracking_code,
-    title: item.title,
-    item_type: item.item_type,
-    description: item.description,
-    status: item.status,
-    queue,
-    passenger_name: item.passenger?.username ?? 'مسافر',
-    assigned_operator: item.assigned_operator,
-    latest_public_message: item.description,
-    updated_at: item.updated_at,
-  };
-}
+const apiQueue: Record<AgentQueue, 'waiting' | 'mine' | 'closed'> = {
+  waiting: 'waiting',
+  assigned: 'mine',
+  closed: 'closed',
+};
 
 export function SupportDashboardPage() {
   const [trackingSearch, setTrackingSearch] = useState('');
   const [itemType, setItemType] = useState<ItemType | 'all'>('all');
+  const [claimError, setClaimError] = useState('');
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [claimCase] = useClaimCaseMutation();
 
-  const waiting = useGetCasesQuery({ queue: 'waiting', page: 1, page_size: 100 });
-  const assigned = useGetCasesQuery({ queue: 'assigned', page: 1, page_size: 100 });
-  const closed = useGetCasesQuery({ queue: 'closed', page: 1, page_size: 100 });
+  const queryBase = {
+    q: trackingSearch.trim() || undefined,
+    item_type: itemType === 'all' ? undefined : itemType,
+    page: 1,
+    page_size: 100,
+  };
 
-  const queueCases = useMemo<Record<AgentQueue, AgentCaseFixture[]>>(() => {
-    const byId = new Map<string, CaseSummary>();
-    for (const page of [waiting.data, assigned.data, closed.data]) {
-      for (const item of page?.items ?? []) {
-        const existing = byId.get(item.id);
-        if (!existing || item.revision >= existing.revision) {
-          byId.set(item.id, item);
-        }
-      }
+  const waitingQuery = useGetAgentCasesQuery(
+    { ...queryBase, queue: apiQueue.waiting },
+    { pollingInterval: 1500 },
+  );
+  const assignedQuery = useGetAgentCasesQuery(
+    { ...queryBase, queue: apiQueue.assigned },
+    { pollingInterval: 1500 },
+  );
+  const closedQuery = useGetAgentCasesQuery(
+    { ...queryBase, queue: apiQueue.closed },
+    { pollingInterval: 1500 },
+  );
+  const queues = useMemo(
+    () => ({
+      waiting: waitingQuery,
+      assigned: assignedQuery,
+      closed: closedQuery,
+    }),
+    [waitingQuery, assignedQuery, closedQuery],
+  );
+
+  useRealtimeEvent((event) => {
+    if (
+      event.event_type === 'case.created' ||
+      event.event_type === 'case.assignment_changed' ||
+      event.event_type === 'case.status_changed'
+    ) {
+      void waitingQuery.refetch();
+      void assignedQuery.refetch();
+      void closedQuery.refetch();
     }
-    const grouped: Record<AgentQueue, AgentCaseFixture[]> = {
-      waiting: [],
-      assigned: [],
-      closed: [],
-    };
-    for (const item of byId.values()) {
-      const queue: AgentQueue =
-        item.status === 'closed'
-          ? 'closed'
-          : item.status === 'in_progress'
-            ? 'assigned'
-            : 'waiting';
-      grouped[queue].push(toAgentCase(item, queue));
+  });
+
+  useRealtimeResync(() => {
+    void waitingQuery.refetch();
+    void assignedQuery.refetch();
+    void closedQuery.refetch();
+  });
+
+  async function handleClaim(caseId: string) {
+    setClaimError('');
+    setClaimingId(caseId);
+    try {
+      await claimCase({
+        caseId,
+        idempotency_key: crypto.randomUUID(),
+      }).unwrap();
+    } catch (caught) {
+      setClaimError(getApiErrorMessage(caught));
+    } finally {
+      setClaimingId(null);
     }
-    return grouped;
-  }, [waiting.data, assigned.data, closed.data]);
-
-  const visibleCases = useMemo(() => {
-    const normalizedSearch = trackingSearch.trim().toLocaleUpperCase();
-    return [...queueCases.waiting, ...queueCases.assigned, ...queueCases.closed].filter(
-      (caseItem) => {
-        const matchesTrackingCode = caseItem.tracking_code
-          .toLocaleUpperCase()
-          .includes(normalizedSearch);
-        const matchesItemType =
-          itemType === 'all' || caseItem.item_type === itemType;
-        return matchesTrackingCode && matchesItemType;
-      },
-    );
-  }, [queueCases, trackingSearch, itemType]);
-
-  const isLoading = waiting.isLoading || assigned.isLoading || closed.isLoading;
-  const isError = waiting.isError || assigned.isError || closed.isError;
-  const isFetching = waiting.isFetching || assigned.isFetching || closed.isFetching;
-
-  function retryAll() {
-    void waiting.refetch();
-    void assigned.refetch();
-    void closed.refetch();
   }
 
   return (
@@ -103,7 +105,22 @@ export function SupportDashboardPage() {
         eyebrow="میز کار پشتیبانی"
         title="پیشخوان کارشناس"
         description="پرونده‌های مسافران را در صف‌های انتظار، ارجاع‌شده و بسته‌شده بررسی کنید."
+        actions={
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1.5 text-xs font-medium text-brand">
+            <RefreshCw size={13} aria-hidden="true" />
+            به‌روزرسانی خودکار
+          </span>
+        }
       />
+
+      {claimError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          {claimError}
+        </p>
+      )}
 
       <Card className="p-4 sm:p-5">
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink">
@@ -116,13 +133,17 @@ export function SupportDashboardPage() {
               جست‌وجو بر اساس کد پیگیری
             </span>
             <span className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15">
-              <Search size={17} className="shrink-0 text-muted" aria-hidden="true" />
+              <Search
+                size={17}
+                className="shrink-0 text-muted"
+                aria-hidden="true"
+              />
               <input
                 type="search"
                 dir="ltr"
                 value={trackingSearch}
                 onChange={(event) => setTrackingSearch(event.target.value)}
-                placeholder="برای نمونه: RY-842615"
+                placeholder="برای نمونه: RY-240001"
                 aria-label="جست‌وجو بر اساس کد پیگیری"
                 className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted/70"
               />
@@ -135,7 +156,9 @@ export function SupportDashboardPage() {
             </span>
             <select
               value={itemType}
-              onChange={(event) => setItemType(event.target.value as ItemType | 'all')}
+              onChange={(event) =>
+                setItemType(event.target.value as ItemType | 'all')
+              }
               aria-label="فیلتر بر اساس نوع وسیله"
               className="min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
             >
@@ -150,31 +173,38 @@ export function SupportDashboardPage() {
         </div>
       </Card>
 
-      {isLoading ? (
-        <Card className="p-4">
-          <LoadingState label="در حال بارگذاری پرونده‌ها..." />
-        </Card>
-      ) : isError ? (
-        <Card className="p-4">
-          <ErrorState
-            title="بارگذاری پرونده‌ها ناموفق بود"
-            message="دریافت صف‌های پشتیبانی با خطا مواجه شد."
-            onRetry={retryAll}
-            isRetrying={isFetching}
-          />
-        </Card>
-      ) : (
-        <div className="grid items-start gap-5 xl:grid-cols-3">
-          {queueOrder.map((queue) => (
+      <div className="grid items-start gap-5 xl:grid-cols-3">
+        {queueOrder.map((queue) => {
+          const query = queues[queue];
+          return (
             <AgentCaseQueue
               key={queue}
               queue={queue}
               title={agentQueueLabels[queue]}
               description={queueDescriptions[queue]}
-              cases={visibleCases.filter((caseItem) => caseItem.queue === queue)}
+              cases={query.data?.items ?? []}
+              isLoading={query.isLoading}
+              isFetching={query.isFetching}
+              isError={query.isError}
+              onRetry={() => void query.refetch()}
+              onClaim={queue === 'waiting' ? handleClaim : undefined}
+              claimingId={claimingId}
             />
-          ))}
-        </div>
+          );
+        })}
+      </div>
+      {Object.values(queues).some((query) => query.isFetching) && (
+        <p
+          role="status"
+          className="inline-flex items-center gap-1.5 text-xs text-muted"
+        >
+          <LoaderCircle
+            size={13}
+            className="animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          اطلاعات صف‌ها به‌روز می‌شود…
+        </p>
       )}
     </section>
   );

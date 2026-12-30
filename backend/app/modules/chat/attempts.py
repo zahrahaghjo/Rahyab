@@ -74,6 +74,9 @@ async def _prepare(
     else:
         source, created = await save_passenger_message(session, case, request)
         question_id = source.id
+        if created:
+            case.revision += 1
+            case.updated_at = func.now()
 
     if not created:
         existing = await session.scalar(

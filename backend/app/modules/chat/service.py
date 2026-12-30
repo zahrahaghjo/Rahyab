@@ -140,8 +140,6 @@ async def _save_agent_message(
             return existing
         if case.status == "closed":
             raise AppException(409, "CASE_CLOSED", "Cannot add messages to a closed case")
-        if case.status != "in_progress":
-            raise AppException(409, "CASE_NOT_ACTIVE", "Case is not open for agent messages")
 
         message = Message(
             case_id=case_id,
@@ -154,6 +152,7 @@ async def _save_agent_message(
             created_at=datetime.now(timezone.utc),
         )
         case.revision += 1
+        case.updated_at = datetime.now(timezone.utc)
         session.add(message)
         await session.flush()
         await session.refresh(message)
@@ -218,6 +217,7 @@ async def add_internal_note(
     )
     return InternalNoteResponse(
         id=message.id,
+        role=message.role,
         author_id=agent_id,
         author_username=agent_username,
         content=message.content,
@@ -248,7 +248,7 @@ async def list_internal_notes(
         select(Message, User.username)
         .join(User, Message.sender_id == User.id)
         .where(*conditions)
-        .order_by(Message.created_at, Message.id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
@@ -256,6 +256,7 @@ async def list_internal_notes(
         items=[
             InternalNoteResponse(
                 id=message.id,
+                role=message.role,
                 author_id=message.sender_id,
                 author_username=username,
                 content=message.content,
