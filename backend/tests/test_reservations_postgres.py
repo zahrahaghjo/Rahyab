@@ -222,6 +222,44 @@ async def test_only_one_concurrent_agent_claim_wins(
         assert len(realtime_events) == 1
 
 
+async def test_reserve_stores_active_source_report_id(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    async with session_factory.begin() as session:
+        report = FoundReport(
+            tracking_code="F-730091",
+            found_item_id=item_id,
+            item_type="electronics",
+            description="Earbud case",
+            location="Rear seat",
+            found_at=datetime.now(timezone.utc),
+            status="active",
+        )
+        session.add(report)
+        await session.flush()
+        report_id = report.id
+
+    await login_as(client, "agent-a", "agent-a-password")
+    key = uuid4()
+    first = await reserve_item(client, case_id, item_id, key)
+    replay = await reserve_item(client, case_id, item_id, key)
+
+    assert first.status_code == replay.status_code == 201
+    assert UUID(first.json()["found_report_id"]) == report_id
+    assert replay.json()["found_report_id"] == first.json()["found_report_id"]
+    async with session_factory() as session:
+        reservation = await session.get(Reservation, UUID(first.json()["id"]))
+        assert reservation.found_report_id == report_id
+
+
 async def test_reservation_replay_does_not_create_a_second_record(
     client: AsyncClient,
     session_factory,
@@ -301,7 +339,9 @@ async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
             status="active",
         )
         session.add_all([source_report, target_report])
+        await session.flush()
         canonical_item_id = target_item.id
+        target_report_id = target_report.id
 
     await login_as(client, "agent-a", "agent-a-password")
     merged = await client.post(
@@ -318,6 +358,7 @@ async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
     response = await reserve_item(client, case_id, source_item_id)
     assert response.status_code == 201, response.text
     assert UUID(response.json()["found_item_id"]) == canonical_item_id
+    assert UUID(response.json()["found_report_id"]) == target_report_id
     async with session_factory() as session:
         source_item = await session.get(FoundItem, source_item_id)
         canonical_item = await session.get(FoundItem, canonical_item_id)

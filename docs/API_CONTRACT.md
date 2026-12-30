@@ -181,7 +181,8 @@ the case and physical item as needed and commit their state and history together
   the physical item's status from `free` to `reserved`. Replaying the same key
   and payload returns the existing reservation. A key reused with different
   data returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The response includes the
-  reservation fields and the resulting `case_revision`.
+  reservation fields and the resulting `case_revision`. When the reserved item
+  has an active driver report, its ID is stored in `found_report_id`.
 - `GET /reservations/{reservation_id}` returns the reservation only to the
   currently assigned agent of its case.
 - `POST /reservations/{reservation_id}/cancel` accepts a nonblank `reason` and

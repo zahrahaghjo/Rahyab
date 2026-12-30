@@ -1170,6 +1170,7 @@ describe('support agent panel integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /رزرو وسیله/ }));
     expect(await screen.findByText('رزرو فعال ثبت شد.')).not.toBeNull();
     expect(await screen.findByText('رزرو فعال')).not.toBeNull();
+    expect((await screen.findAllByText('FI-284193')).length).toBeGreaterThan(0);
 
     fireEvent.change(screen.getByRole('textbox', { name: /دلیل لغو رزرو/ }), {
       target: { value: 'گزارش با وسیله مسافر مطابقت نداشت.' },

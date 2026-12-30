@@ -21,12 +21,13 @@ import { Card } from '../../components/common/Card';
 import { useScopedDraft } from '../../hooks/useScopedDraft';
 import { useAuth } from '../auth';
 import type { AgentCaseDetail } from '../cases/types';
-import type { CaseMatchesResponse } from '../lost-items/types';
+import type { CaseMatchesResponse, FoundItem } from '../lost-items/types';
 import {
   foundItemStatusLabels,
   foundItemStatusTones,
 } from '../lost-items/agentFixtures';
 import { reservationStatusLabels } from './agentFixtures';
+import type { Reservation } from './types';
 
 interface ReservationPanelProps {
   caseId: string;
@@ -43,12 +44,19 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-function trackingCodes(detail: AgentCaseDetail, itemId: string) {
-  const match = detail.reservation?.found_item_id === itemId;
-  if (!match) return '';
-  return detail.reservation?.found_report_id
-    ? detail.reservation.found_report_id
-    : '';
+function reservationReportLabel(
+  reservation: Reservation,
+  matchedItem: FoundItem | undefined,
+) {
+  const reports = matchedItem?.reports ?? [];
+  const report = reservation.found_report_id
+    ? reports.find((item) => item.id === reservation.found_report_id)
+    : undefined;
+  if (report) return report.tracking_code;
+  if (reports.length > 0) {
+    return reports.map((item) => item.tracking_code).join('، ');
+  }
+  return reservation.found_report_id ?? reservation.found_item_id.slice(0, 8);
 }
 
 export function ReservationPanel({
@@ -223,9 +231,7 @@ export function ReservationPanel({
                 className="mt-1 font-mono text-xs font-semibold text-brand"
                 dir="ltr"
               >
-                {reservation.found_report_id ??
-                  trackingCodes(detail, reservation.found_item_id) ??
-                  reservation.found_item_id.slice(0, 8)}
+                {reservationReportLabel(reservation, matchedItem)}
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs text-muted">
