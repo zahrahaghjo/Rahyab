@@ -71,7 +71,7 @@ class RealtimeEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "event_type IN ('message.created', 'case.assignment_changed', 'case.status_changed')",
+            "event_type IN ('case.created', 'message.created', 'case.assignment_changed', 'case.status_changed')",
             name="ck_realtime_events_type",
         ),
         CheckConstraint(

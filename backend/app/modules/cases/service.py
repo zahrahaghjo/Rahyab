@@ -173,6 +173,19 @@ async def create_case(
             session.add(_build_initial_message(case.id, passenger_id, payload))
             await session.flush()
             await session.refresh(case)
+            passenger = await session.get(User, passenger_id)
+            created_payload = _case_summary(case, None).model_dump(mode="json")
+            if passenger is not None:
+                created_payload["passenger"] = {
+                    "id": str(passenger.id),
+                    "username": passenger.username,
+                }
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="case.created",
+                payload={"case": created_payload},
+            )
             await session.commit()
             return _case_summary(case, None)
         except IntegrityError:

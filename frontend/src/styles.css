@@ -83,6 +83,14 @@
   -webkit-font-smoothing: antialiased;
 }
 
+:root .tst-viewport {
+  --tst-radius: 16px;
+  --tst-bg: var(--color-surface);
+  --tst-fg: var(--color-ink);
+  --tst-success: var(--color-brand);
+  font-family: var(--font-sans);
+}
+
 * {
   box-sizing: border-box;
 }

@@ -359,3 +359,72 @@ async def test_claim_and_assign_emit_revisioned_events_without_replay_duplicates
         support_data["agent_b_id"]
     )
     assert events[0].payload["revision"] == 1
+
+
+async def test_reassignment_records_previous_agent_once_and_rejects_same_agent(
+    client: AsyncClient,
+    session_factory,
+    support_data: dict[str, UUID],
+) -> None:
+    case_id = support_data["waiting_case_id"]
+    await login_as(client, "support-agent-a", "agent-a-password")
+    claimed = await client.post(
+        f"/api/v1/cases/{case_id}/claim",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert claimed.status_code == 200
+
+    await login_as(client, "support-admin", "admin-password")
+    assign_key = str(uuid4())
+    reassigned = await client.post(
+        f"/api/v1/cases/{case_id}/assign",
+        json={
+            "agent_id": str(support_data["agent_b_id"]),
+            "idempotency_key": assign_key,
+            "reason": "Shift handover",
+        },
+    )
+    replay = await client.post(
+        f"/api/v1/cases/{case_id}/assign",
+        json={
+            "agent_id": str(support_data["agent_b_id"]),
+            "idempotency_key": assign_key,
+            "reason": "Shift handover",
+        },
+    )
+    same_agent = await client.post(
+        f"/api/v1/cases/{case_id}/assign",
+        json={
+            "agent_id": str(support_data["agent_b_id"]),
+            "idempotency_key": str(uuid4()),
+            "reason": "No actual change",
+        },
+    )
+
+    assert reassigned.status_code == replay.status_code == 200
+    assert same_agent.status_code == 409
+    assert same_agent.json()["error"]["code"] == "CASE_ALREADY_ASSIGNED"
+
+    async with session_factory() as session:
+        events = list(
+            await session.scalars(
+                select(RealtimeEvent)
+                .where(RealtimeEvent.case_id == case_id)
+                .order_by(RealtimeEvent.outbox_id)
+            )
+        )
+    assert [event.event_type for event in events] == [
+        "case.assignment_changed",
+        "case.status_changed",
+        "case.assignment_changed",
+    ]
+    assert events[0].payload["previous_assigned_agent_id"] is None
+    assert events[0].payload["assigned_agent"]["id"] == str(
+        support_data["agent_a_id"]
+    )
+    assert events[2].payload["previous_assigned_agent_id"] == str(
+        support_data["agent_a_id"]
+    )
+    assert events[2].payload["assigned_agent"]["id"] == str(
+        support_data["agent_b_id"]
+    )

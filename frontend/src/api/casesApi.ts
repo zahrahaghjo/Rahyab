@@ -1,6 +1,7 @@
 import { baseApi } from './baseApi';
 import { realtimeConnection } from './realtime';
 import type { CaseRealtimeEvent } from './realtime';
+import type { RootState } from '../app/store';
 import type {
   CaseDetail,
   CaseListResponse,
@@ -28,6 +29,22 @@ function applyCaseRealtimeEvent(
     caseItem.status = event.status;
     caseItem.revision = event.revision;
   }
+}
+
+function matchesQueue(
+  caseItem: CaseSummary,
+  queue: CaseListParams['queue'],
+) {
+  if (!queue) return true;
+  if (queue === 'waiting') {
+    return (
+      caseItem.assigned_operator === null &&
+      (caseItem.status === 'ai_handling' ||
+        caseItem.status === 'waiting_agent')
+    );
+  }
+  if (queue === 'assigned') return caseItem.status === 'in_progress';
+  return caseItem.status === 'closed';
 }
 
 export interface CaseListParams {
@@ -91,15 +108,47 @@ export const casesApi = baseApi.injectEndpoints({
           : [{ type: 'Case' as const, id: 'LIST' }],
       async onCacheEntryAdded(
         _args,
-        { updateCachedData, cacheDataLoaded, cacheEntryRemoved },
+        { updateCachedData, cacheDataLoaded, cacheEntryRemoved, getState },
       ) {
         await cacheDataLoaded;
         const unsubscribe = realtimeConnection.subscribe((event) => {
+          if (event.event_type === 'case.created') {
+            if (
+              (_args?.page ?? 1) !== 1 ||
+              !matchesQueue(event.case, _args?.queue)
+            ) {
+              return;
+            }
+            updateCachedData((draft) => {
+              if (draft.items.some((item) => item.id === event.case.id)) return;
+              draft.items.unshift(event.case);
+              draft.total += 1;
+            });
+            return;
+          }
           if (
             event.event_type !== 'case.assignment_changed' &&
             event.event_type !== 'case.status_changed'
           ) {
             return;
+          }
+          if (event.event_type === 'case.assignment_changed') {
+            const user = (getState() as RootState).auth.user;
+            if (
+              user?.role === 'agent' &&
+              event.assigned_agent &&
+              event.assigned_agent.id !== user.id
+            ) {
+              updateCachedData((draft) => {
+                const index = draft.items.findIndex(
+                  (caseItem) => caseItem.id === event.case_id,
+                );
+                if (index === -1) return;
+                draft.items.splice(index, 1);
+                draft.total = Math.max(0, draft.total - 1);
+              });
+              return;
+            }
           }
           updateCachedData((draft) => {
             const item = draft.items.find(

@@ -2,9 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useGetCaseByIdQuery } from '../api/casesApi';
+import { useGetCaseByIdQuery, useGetCasesQuery } from '../api/casesApi';
 import { createAppStore } from '../app/store';
-import { AuthProvider } from '../features/auth';
+import { AuthProvider, useAuth } from '../features/auth';
+import type { CaseSummary } from '../features/cases';
 import { ChatThread } from '../features/chat';
 import type { CaseMessage } from '../features/chat';
 import { RealtimeProvider, realtimeConnection } from '../features/realtime';
@@ -70,6 +71,8 @@ let activeStream: ReturnType<typeof createEventStream> | null = null;
 function setupFetch(options: {
   messages?: unknown[];
   caseDetail?: unknown;
+  cases?: unknown[];
+  user?: { id: string; username: string; role: string };
 }) {
   const streams: {
     stream: ReturnType<typeof createEventStream>;
@@ -83,10 +86,21 @@ function setupFetch(options: {
         init?.method ?? (input instanceof Request ? input.method : 'GET')
       ).toUpperCase();
       if (path === '/api/v1/auth/me' && method === 'GET') {
+        return jsonResponse(
+          options.user ?? {
+            id: 'passenger-id',
+            username: 'passenger-a',
+            role: 'passenger',
+          },
+        );
+      }
+      if (path === '/api/v1/cases' && method === 'GET') {
+        const items = options.cases ?? [];
         return jsonResponse({
-          id: 'passenger-id',
-          username: 'passenger-a',
-          role: 'passenger',
+          items,
+          total: items.length,
+          page: 1,
+          page_size: 100,
         });
       }
       if (path.endsWith('/messages') && method === 'GET') {
@@ -352,5 +366,102 @@ describe('Realtime frontend integration', () => {
     expect(
       screen.getByText('agent-live|in_progress|3|توضیح پرونده'),
     ).toBeTruthy();
+  });
+
+  it('adds a case.created event to the cached case list once', async () => {
+    setupFetch({ cases: [] });
+
+    function CasesProbe() {
+      const { data } = useGetCasesQuery({ page: 1, page_size: 100 });
+      return (
+        <output>
+          {data ? data.items.map((item) => item.title).join(',') || 'empty' : 'loading'}|
+          {data?.total ?? 0}
+        </output>
+      );
+    }
+
+    renderWithProviders(<CasesProbe />);
+    await screen.findByText('empty|0');
+    await waitUntil(() => activeStream !== null);
+
+    const createdCase: CaseSummary = {
+      id: 'case-new',
+      tracking_code: 'RY-654321',
+      trip_id: 'trip-1',
+      title: 'کیف تازه',
+      item_type: 'bag',
+      description: 'توضیح پرونده تازه',
+      status: 'ai_handling',
+      assigned_operator: null,
+      revision: 0,
+      created_at: '2026-01-01T10:02:00Z',
+      updated_at: '2026-01-01T10:02:00Z',
+      passenger: { id: 'passenger-id', username: 'passenger-a' },
+    };
+    const createdEvent: RealtimeEvent = {
+      ...baseEvent,
+      event_id: 'event-created',
+      case_id: 'case-new',
+      event_type: 'case.created',
+      sequence: 1,
+      case: createdCase,
+    };
+    activeStream!.send(createdEvent);
+    activeStream!.send({ ...createdEvent, event_id: 'event-created-2', sequence: 2 });
+
+    await screen.findByText('کیف تازه|1');
+  });
+
+  it('removes a case from an agent list when it is assigned to another agent', async () => {
+    const waitingCase = {
+      id: 'case-1',
+      tracking_code: 'RY-123456',
+      trip_id: 'trip-1',
+      title: 'کوله پشتی',
+      item_type: 'bag',
+      description: 'توضیح پرونده',
+      status: 'waiting_agent',
+      assigned_operator: null,
+      revision: 0,
+      created_at: '2026-01-01T10:00:00Z',
+      updated_at: '2026-01-01T10:00:00Z',
+      passenger: { id: 'passenger-id', username: 'passenger-a' },
+    };
+    setupFetch({
+      cases: [waitingCase],
+      user: { id: 'agent-1', username: 'agent-live', role: 'agent' },
+    });
+
+    function CasesProbe() {
+      const { user } = useAuth();
+      const { data } = useGetCasesQuery({
+        queue: 'waiting',
+        page: 1,
+        page_size: 100,
+      });
+      const titles = data?.items.map((item) => item.id).join(',') || 'empty';
+      return (
+        <output>
+          {user?.role ?? 'none'}|{titles}|{data?.total ?? 0}
+        </output>
+      );
+    }
+
+    renderWithProviders(<CasesProbe />);
+    await screen.findByText('agent|case-1|1');
+    await waitUntil(() => activeStream !== null);
+
+    activeStream!.send({
+      ...baseEvent,
+      event_id: 'event-assigned-elsewhere',
+      event_type: 'case.assignment_changed',
+      sequence: 1,
+      assigned_agent: { id: 'agent-2', username: 'other-agent' },
+      previous_assigned_agent_id: null,
+      revision: 1,
+    });
+
+    await screen.findByText('agent|empty|0');
   });
 });

@@ -260,6 +260,13 @@ Every event has these fields:
 
 ### Event types
 
+- `case.created`
+  - `case`: the created case summary shape (`id`, `tracking_code`, `trip_id`,
+    `title`, `item_type`, `description`, `status`, `assigned_operator`,
+    `revision`, `created_at`, `updated_at`), plus `passenger`
+    (`{"id": UUID, "username": str}`).
+  - Recorded in the same transaction as case and initial message creation;
+    idempotent retries and rolled-back creations emit no event.
 - `message.created`
   - `message`: the persisted message. Public messages use the existing
     passenger message shape (`id`, `role`, `content`, `stream_status`,
@@ -299,7 +306,10 @@ Every event has these fields:
 - Agents receive events for their own assigned cases and unassigned support
   queue cases (`ai_handling`/`waiting_agent`), and may receive
   `visibility="internal"` events for them. Events for cases assigned to another
-  agent are filtered out. The shared rule lives in
+  agent are filtered out, except `case.assignment_changed` events where the
+  agent is the previous assignee or where the case was unassigned before the
+  change, so previous agents and agents watching the unassigned queue receive
+  the assignment update. The shared case rule lives in
   `app.modules.cases.access` and is used by the event query filter.
 - Admins receive all case events, including `visibility="internal"`.
 - `case.assignment_changed` and `case.status_changed` are public events.

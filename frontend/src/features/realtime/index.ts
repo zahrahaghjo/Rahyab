@@ -7,6 +7,7 @@ export {
 } from '../../api/realtime';
 export type {
   CaseAssignmentChangedEvent,
+  CaseCreatedEvent,
   CaseRealtimeEvent,
   CaseStatusChangedEvent,
   MessageCreatedEvent,

@@ -145,7 +145,7 @@ describe('RealtimeConnection', () => {
     }
     expect(events.map((event) => event.sequence)).toEqual([1, 2]);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'http://test/api/v1/events/stream?after=0',
+      'http://test/api/v1/events/stream',
     );
     expect(fetchMock.mock.calls[1][0]).toBe(
       'http://test/api/v1/events/stream?after=2',
@@ -185,7 +185,7 @@ describe('RealtimeConnection', () => {
       'http://test/api/v1/events/stream?after=2',
     );
     expect(fetchMock.mock.calls[2][0]).toBe(
-      'http://test/api/v1/events/stream?after=0',
+      'http://test/api/v1/events/stream',
     );
   });
 });

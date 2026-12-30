@@ -17,6 +17,7 @@ from app.modules.auth.security import access_token_expiry, create_access_token
 from app.modules.events.router import resolve_cursor
 from app.modules.events.service import (
     EventViewer,
+    fetch_published_events,
     publish_pending,
     record_event,
     relay_forever,
@@ -267,6 +268,114 @@ async def test_agent_stream_uses_shared_case_visibility_rule(stream_factory):
         str(other_case_id),
         str(waiting_case_id),
     }
+
+
+async def test_assignment_events_reach_previous_and_new_agents(stream_factory):
+    factory, accounts = stream_factory
+    async with factory.begin() as session:
+        previous_agent = User(
+            username="previous-agent", password_hash="x", role="agent"
+        )
+        new_agent = User(username="new-agent", password_hash="x", role="agent")
+        other_agent = User(
+            username="unrelated-agent", password_hash="x", role="agent"
+        )
+        session.add_all([previous_agent, new_agent, other_agent])
+        await session.flush()
+        reassigned_case = Case(
+            passenger_id=accounts["passenger_a_id"],
+            trip_id=accounts["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Reassigned case",
+            assigned_agent_id=new_agent.id,
+            status="in_progress",
+        )
+        claimed_case = Case(
+            passenger_id=accounts["passenger_a_id"],
+            trip_id=accounts["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Claimed case",
+            assigned_agent_id=new_agent.id,
+            status="in_progress",
+        )
+        session.add_all([reassigned_case, claimed_case])
+        await session.flush()
+        other_agent_id = other_agent.id
+        previous_agent_id = previous_agent.id
+        new_agent_id = new_agent.id
+        reassigned_case_id = reassigned_case.id
+        claimed_case_id = claimed_case.id
+
+    await add_event(
+        factory,
+        reassigned_case_id,
+        event_type="case.assignment_changed",
+        payload={
+            "assigned_agent": {"id": str(new_agent_id), "username": "new-agent"},
+            "previous_assigned_agent_id": str(previous_agent_id),
+            "revision": 1,
+        },
+    )
+    await add_event(
+        factory,
+        reassigned_case_id,
+        payload={"message": {"id": "later-message"}},
+    )
+    await add_event(
+        factory,
+        claimed_case_id,
+        event_type="case.assignment_changed",
+        payload={
+            "assigned_agent": {"id": str(new_agent_id), "username": "new-agent"},
+            "previous_assigned_agent_id": None,
+            "revision": 1,
+        },
+    )
+    assert await publish(factory) == 3
+
+    async def visible_sequences(agent_id):
+        async with factory() as session:
+            events = await fetch_published_events(
+                session, EventViewer(agent_id, "agent"), 0
+            )
+        return [event.sequence for event in events]
+
+    assert await visible_sequences(previous_agent_id) == [1, 3]
+    assert await visible_sequences(new_agent_id) == [1, 2, 3]
+    assert await visible_sequences(other_agent_id) == [3]
+
+
+async def test_case_created_event_is_delivered_to_owner_and_support_queue(
+    stream_factory,
+):
+    factory, accounts = stream_factory
+    case_id = await make_case(
+        factory,
+        accounts["passenger_a_id"],
+        accounts["passenger_a_shared_trip_id"],
+    )
+    await add_event(
+        factory,
+        case_id,
+        event_type="case.created",
+        payload={"case": {"id": str(case_id)}},
+    )
+    assert await publish(factory) == 1
+
+    async def visible_sequences(viewer):
+        async with factory() as session:
+            events = await fetch_published_events(session, viewer, 0)
+        return [event.sequence for event in events]
+
+    assert await visible_sequences(
+        EventViewer(accounts["passenger_a_id"], "passenger")
+    ) == [1]
+    assert await visible_sequences(
+        EventViewer(accounts["passenger_b_id"], "passenger")
+    ) == []
+    assert await visible_sequences(
+        EventViewer(accounts["agent_id"], "agent")
+    ) == [1]
 
 
 async def test_replay_after_cursor_and_live_delivery(stream_factory):

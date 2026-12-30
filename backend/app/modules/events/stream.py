@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from time import monotonic
@@ -14,6 +15,7 @@ from .service import EventViewer, fetch_published_events, latest_published_seque
 
 KEEPALIVE_SECONDS = 10.0
 BATCH_SIZE = 100
+logger = logging.getLogger(__name__)
 
 
 def encode_event(event: RealtimeEvent) -> bytes:
@@ -58,9 +60,17 @@ async def stream_events(
         if datetime.now(timezone.utc) >= expires_at:
             return
         async with session_factory() as session:
-            events = await fetch_published_events(
-                session, viewer, cursor, limit=BATCH_SIZE
-            )
+            try:
+                events = await fetch_published_events(
+                    session, viewer, cursor, limit=BATCH_SIZE
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to fetch realtime events for user %s at cursor %s",
+                    viewer.user_id,
+                    cursor,
+                )
+                raise
             frames = [
                 (event.sequence, encode_event(event))
                 for event in events

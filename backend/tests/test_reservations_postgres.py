@@ -13,7 +13,16 @@ from sqlalchemy.pool import StaticPool
 
 from app.database.base import Base
 from app.main import app
-from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
+from app.models import (
+    Case,
+    CaseHistory,
+    FoundItem,
+    FoundReport,
+    Message,
+    RealtimeEvent,
+    Reservation,
+    User,
+)
 from app.modules.auth.security import hash_password
 
 pytestmark = pytest.mark.asyncio
@@ -196,12 +205,21 @@ async def test_only_one_concurrent_agent_claim_wins(
                 )
             )
         )
+        realtime_events = list(
+            await session.scalars(
+                select(RealtimeEvent).where(
+                    RealtimeEvent.case_id == case_id,
+                    RealtimeEvent.event_type == "case.assignment_changed",
+                )
+            )
+        )
         assert saved is not None
         assert saved.assigned_agent_id in {
             accounts_and_trips["agent_id"],
             second_agent.id,
         }
         assert len(events) == 1
+        assert len(realtime_events) == 1
 
 
 async def test_reservation_replay_does_not_create_a_second_record(

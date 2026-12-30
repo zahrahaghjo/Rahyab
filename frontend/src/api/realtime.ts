@@ -1,8 +1,9 @@
-import type { CaseStatus, Operator } from '../features/cases/types';
+import type { CaseStatus, CaseSummary, Operator } from '../features/cases/types';
 import type { CaseMessage } from '../features/chat/types';
 import { notifyUnauthorized } from '../features/auth/sessionEvents';
 
 export type RealtimeEventType =
+  | 'case.created'
   | 'message.created'
   | 'case.assignment_changed'
   | 'case.status_changed';
@@ -12,6 +13,11 @@ interface RealtimeEventBase {
   case_id: string;
   occurred_at: string;
   sequence: number;
+}
+
+export interface CaseCreatedEvent extends RealtimeEventBase {
+  event_type: 'case.created';
+  case: CaseSummary;
 }
 
 export interface MessageCreatedEvent extends RealtimeEventBase {
@@ -37,6 +43,7 @@ export type CaseRealtimeEvent =
   | CaseStatusChangedEvent;
 
 export type RealtimeEvent =
+  | CaseCreatedEvent
   | MessageCreatedEvent
   | CaseAssignmentChangedEvent
   | CaseStatusChangedEvent;
@@ -99,6 +106,17 @@ function parseRealtimeEvent(data: string): RealtimeEvent | null {
     !Number.isInteger(record.sequence)
   ) {
     return null;
+  }
+  if (eventType === 'case.created') {
+    const createdCase = record.case;
+    if (
+      typeof createdCase !== 'object' ||
+      createdCase === null ||
+      typeof (createdCase as Record<string, unknown>).id !== 'string'
+    ) {
+      return null;
+    }
+    return value as CaseCreatedEvent;
   }
   if (eventType === 'message.created') {
     if (typeof record.message !== 'object' || record.message === null) {
@@ -261,8 +279,10 @@ export class RealtimeConnection {
       const controller = new AbortController();
       this.controller = controller;
       try {
+        const cursor =
+          this.lastSequence > 0 ? `?after=${this.lastSequence}` : '';
         const response = await this.fetchImpl(
-          `${this.baseUrl}/events/stream?after=${this.lastSequence}`,
+          `${this.baseUrl}/events/stream${cursor}`,
           {
             credentials: 'include',
             cache: 'no-store',

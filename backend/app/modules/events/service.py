@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database.session import SessionLocal
@@ -14,7 +14,12 @@ from app.models.realtime_event import RealtimeEvent
 from app.modules.cases.access import agent_case_visibility_filter
 
 EVENT_TYPES = frozenset(
-    {"message.created", "case.assignment_changed", "case.status_changed"}
+    {
+        "case.created",
+        "message.created",
+        "case.assignment_changed",
+        "case.status_changed",
+    }
 )
 VISIBILITIES = frozenset({"public", "internal"})
 RELAY_LOCK_KEY = 0x52414859
@@ -125,7 +130,21 @@ async def fetch_published_events(
             RealtimeEvent.visibility == "public",
         )
     elif viewer.role == "agent":
-        query = query.where(agent_case_visibility_filter(viewer.user_id))
+        previous_agent_id = RealtimeEvent.payload[
+            "previous_assigned_agent_id"
+        ].as_string()
+        query = query.where(
+            or_(
+                agent_case_visibility_filter(viewer.user_id),
+                and_(
+                    RealtimeEvent.event_type == "case.assignment_changed",
+                    or_(
+                        previous_agent_id.is_(None),
+                        previous_agent_id == str(viewer.user_id),
+                    ),
+                ),
+            )
+        )
     elif viewer.role != "admin":
         return []
     return list(
