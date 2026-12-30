@@ -23,13 +23,7 @@ async def generate_follow_up(
 ) -> str:
     """Return one question or a short acknowledgment without changing case state."""
     messages = build_follow_up_messages(context, expected_case_id=expected_case_id)
-    for attempt in retry.attempts():
-        try:
-            text = await provider.complete(messages)
-            break
-        except AIProviderError as error:
-            if not await retry.wait_for_retry(error, attempt):
-                raise
+    text = await retry.complete(provider, messages)
     if not isinstance(text, str) or not text.strip():
         raise AIInvalidResponseError()
     if _question_marks(text) > 1:
