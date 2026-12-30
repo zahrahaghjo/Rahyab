@@ -33,6 +33,13 @@ class CaseHistory(Base):
         index=True,
     )
 
+    reservation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("reservations.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

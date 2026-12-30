@@ -19,11 +19,7 @@ import { ProtectedRoute } from './ProtectedRoute';
 export function PassengerTripsRoute() {
   const { user } = useAuth();
   if (!user) return <LoadingState label="Checking your session..." />;
-  return user?.role === 'agent' ? (
-    <Navigate to="/agent" replace />
-  ) : (
-    <TripsPage />
-  );
+  return <TripsPage />;
 }
 
 export const appRoutes: RouteObject[] = [

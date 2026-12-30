@@ -1,4 +1,12 @@
-import { Bot, Headset, Send, UserRound } from 'lucide-react';
+import {
+  Bot,
+  CircleAlert,
+  Headset,
+  LoaderCircle,
+  RotateCw,
+  Send,
+  UserRound,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -38,6 +46,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [sending, setSending] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
   const controller = useRef<AbortController | null>(null);
@@ -51,16 +60,18 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       setLoading(true);
       setLoadError(false);
       try {
-        const first = await fetchPage(
-          { caseId, page: 1, page_size: 100 },
-          true,
-        ).unwrap();
+        const first = await fetchPage({
+          caseId,
+          page: 1,
+          page_size: 100,
+        }).unwrap();
         const loaded = [...first.items];
         for (let page = 2; loaded.length < first.total; page += 1) {
-          const next = await fetchPage(
-            { caseId, page, page_size: 100 },
-            true,
-          ).unwrap();
+          const next = await fetchPage({
+            caseId,
+            page,
+            page_size: 100,
+          }).unwrap();
           if (!next.items.length) break;
           loaded.push(...next.items);
         }
@@ -78,10 +89,29 @@ export function ChatThread({ caseId }: ChatThreadProps) {
     };
   }, [caseId, fetchPage, refreshToken]);
 
+  function upsertAssistant(id: string, nextContent: string) {
+    setMessages((current) => {
+      const existing = current.find((item) => item.id === id);
+      const assistantMessage: CaseMessage = {
+        id,
+        role: 'assistant',
+        content: nextContent,
+        stream_status: 'streaming',
+        created_at: existing?.created_at ?? new Date().toISOString(),
+        client_message_id: null,
+        can_retry: false,
+      };
+      return sortMessages([
+        ...current.filter((item) => item.id !== id),
+        assistantMessage,
+      ]);
+    });
+  }
+
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || sending) return;
+    if (!content || sending || controller.current) return;
 
     const clientMessageId = crypto.randomUUID();
     const abortController = new AbortController();
@@ -108,24 +138,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       await api.stream(
         { content, client_message_id: clientMessageId },
         abortController.signal,
-        (id, nextContent) => {
-          setMessages((current) => {
-            const existing = current.find((item) => item.id === id);
-            const assistantMessage: CaseMessage = {
-              id,
-              role: 'assistant',
-              content: nextContent,
-              stream_status: 'streaming',
-              created_at: existing?.created_at ?? new Date().toISOString(),
-              client_message_id: null,
-              can_retry: false,
-            };
-            return sortMessages([
-              ...current.filter((item) => item.id !== id),
-              assistantMessage,
-            ]);
-          });
-        },
+        upsertAssistant,
       );
     } catch (error) {
       setSendError(
@@ -134,11 +147,60 @@ export function ChatThread({ caseId }: ChatThreadProps) {
           : (error as Error).message,
       );
     } finally {
-      controller.current = null;
+      if (controller.current === abortController) controller.current = null;
       setSending(false);
       setRefreshToken((value) => value + 1);
     }
   }
+
+  async function handleRetry(message: CaseMessage) {
+    if (
+      message.role !== 'assistant' ||
+      message.can_retry !== true ||
+      controller.current
+    )
+      return;
+
+    const abortController = new AbortController();
+    controller.current = abortController;
+    setSendError('');
+    setSending(true);
+    setRetryingId(message.id);
+
+    try {
+      await api.stream(
+        { message_id: message.id },
+        abortController.signal,
+        upsertAssistant,
+      );
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === message.id ? { ...item, can_retry: false } : item,
+        ),
+      );
+    } catch (error) {
+      setSendError(
+        abortController.signal.aborted
+          ? 'پاسخ را متوقف کردید.'
+          : (error as Error).message,
+      );
+    } finally {
+      if (controller.current === abortController) controller.current = null;
+      setRetryingId(null);
+      setSending(false);
+      setRefreshToken((value) => value + 1);
+    }
+  }
+
+  const visibleMessages = messages.filter(
+    (message) =>
+      !(
+        message.role === 'assistant' &&
+        !message.content.trim() &&
+        message.stream_status !== 'streaming' &&
+        message.can_retry !== true
+      ),
+  );
 
   if (loading && !messages.length) {
     return <LoadingState label="در حال دریافت پیام‌ها..." />;
@@ -150,14 +212,8 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         <ErrorState
           title="دریافت پیام‌ها ناموفق بود"
           message="بارگذاری گفت‌وگوی این پرونده با خطا مواجه شد."
-          action={
-            <Button
-              variant="secondary"
-              onClick={() => setRefreshToken((value) => value + 1)}
-            >
-              تلاش دوباره
-            </Button>
-          }
+          onRetry={() => setRefreshToken((value) => value + 1)}
+          isRetrying={loading}
         />
       </div>
     );
@@ -169,15 +225,24 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         aria-label="پیام‌های پرونده"
         className="flex flex-1 flex-col gap-4 bg-gradient-to-b from-page/50 to-transparent p-4 md:p-5"
       >
-        {!messages.length && (
+        {!visibleMessages.length && (
           <li className="py-8 text-center text-sm text-muted">
             هنوز پیامی در این پرونده ثبت نشده است.
           </li>
         )}
-        {messages.map((message) => {
+        {visibleMessages.map((message) => {
           const isPassenger = message.role === 'passenger';
           const isAssistant = message.role === 'assistant';
           const isAgent = message.role === 'agent';
+          const isEmptyAttempt =
+            isAssistant &&
+            !message.content.trim() &&
+            message.stream_status !== 'streaming';
+          const isInterrupted =
+            isAssistant &&
+            (message.stream_status === 'failed' ||
+              message.stream_status === 'cancelled');
+          const isRetryingThisMessage = retryingId === message.id;
           return (
             <li
               key={message.id}
@@ -209,12 +274,88 @@ export function ChatThread({ caseId }: ChatThreadProps) {
                 className={`whitespace-pre-wrap px-4 py-3 text-sm leading-7 shadow-sm ${
                   isPassenger
                     ? 'rounded-2xl rounded-br-md bg-gradient-to-br from-brand to-brand-strong text-white'
-                    : 'rounded-2xl rounded-bl-md border border-line/80 bg-surface text-ink'
+                    : isInterrupted
+                      ? 'rounded-2xl rounded-bl-md border border-amber-200/80 bg-amber-50/60 text-ink'
+                      : 'rounded-2xl rounded-bl-md border border-line/80 bg-surface text-ink'
                 }`}
               >
-                {message.content}
-                {message.stream_status === 'streaming' && (
-                  <p className="mt-1 text-xs text-muted">در حال پاسخ...</p>
+                {isEmptyAttempt ? (
+                  <span className="flex items-start gap-2 text-amber-900">
+                    <CircleAlert
+                      size={16}
+                      className="mt-1 shrink-0 text-amber-600"
+                      aria-hidden="true"
+                    />
+                    <span>پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.</span>
+                  </span>
+                ) : (
+                  message.content
+                )}
+                {isAssistant &&
+                  !message.content.trim() &&
+                  message.stream_status === 'streaming' && (
+                    <span
+                      role="status"
+                      className="flex items-center gap-2 text-xs text-muted"
+                    >
+                      <LoaderCircle
+                        size={14}
+                        className="animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      در حال پاسخ...
+                    </span>
+                  )}
+                {isAssistant &&
+                  message.content.trim() &&
+                  message.stream_status === 'streaming' && (
+                    <p
+                      role="status"
+                      className="mt-1 flex items-center gap-1.5 text-xs text-muted"
+                    >
+                      <LoaderCircle
+                        size={14}
+                        className="animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      در حال پاسخ...
+                    </p>
+                  )}
+                {isAssistant && message.can_retry === true && (
+                  <div
+                    className={`${isInterrupted ? 'mt-3 border-t border-amber-200/70 pt-3' : 'mt-2'} flex flex-wrap items-center gap-2.5`}
+                  >
+                    <Button
+                      variant="primary"
+                      className="min-w-36 px-3.5"
+                      disabled={sending}
+                      aria-busy={isRetryingThisMessage}
+                      onClick={() => void handleRetry(message)}
+                    >
+                      {isRetryingThisMessage ? (
+                        <LoaderCircle
+                          className="animate-spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <RotateCw aria-hidden="true" />
+                      )}
+                      درخواست دوباره
+                    </Button>
+                    {isRetryingThisMessage && (
+                      <span
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-xs text-amber-900"
+                      >
+                        <LoaderCircle
+                          size={13}
+                          className="animate-spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                        در حال تلاش دوباره...
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
             </li>
