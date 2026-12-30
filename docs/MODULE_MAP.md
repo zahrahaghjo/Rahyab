@@ -1,6 +1,6 @@
 # Module map
 
-This is the intended target layout. Several module directories currently contain only placeholders; a directory is not evidence that its feature is implemented.
+This maps the current `develop` layout and ownership boundaries. Backend modules listed below contain code, but module presence alone does not prove that all brief behavior is complete or that the frontend is integrated; in particular, the support dashboard currently uses fixtures for case workflows.
 
 | Domain | Backend location | Frontend location | Owns |
 |---|---|---|---|
@@ -12,7 +12,7 @@ This is the intended target layout. Several module directories currently contain
 | Found items and reports | `backend/app/modules/found_items/` | `frontend/src/features/lost-items/` | physical item, driver report, matching, merge |
 | Reservations | `backend/app/modules/reservations/` | `frontend/src/features/reservations/` | reserve, cancel, handover |
 | AI | `backend/app/ai/` | consumed by chat/case features | provider interface, mock, prompts, token estimator |
-| Summaries | `backend/app/modules/summaries/` (recommended) | case/support UI | summary generation, review, staleness |
+| Summaries | `backend/app/modules/summaries/` | case/support UI | summary generation, review, staleness |
 
 ## Service ownership
 
@@ -23,3 +23,9 @@ This is the intended target layout. Several module directories currently contain
 - AI adapter: provider calls, deterministic test mock and usage metrics; it must not bypass domain services.
 
 Cross-module workflows call the service that owns the state transition. For example, case closure without handover calls the reservations service to release an active reservation within the coordinated transaction.
+
+## Current integration notes on `develop`
+
+- Auth, passenger trips/cases/chat, found-item and report operations, reservations, and summary routes are registered in `backend/app/api/v1/router.py`.
+- Support-agent case queues/assignment UI is not integrated with those backend workflows on this branch; the dashboard uses frontend fixtures.
+- No realtime outbox or `GET /events/stream` route is registered on this branch. The two-browser realtime requirement remains open; do not infer completion from the separate `feature/realtime-sync` branch.
