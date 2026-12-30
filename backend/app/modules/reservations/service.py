@@ -231,6 +231,12 @@ async def reserve(
             )
         )
         await session.flush()
+        record_event(
+            session,
+            case_id=case_id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
+        )
         result = _response(reservation, case.revision)
         await _commit(session)
         return result
@@ -323,6 +329,12 @@ async def cancel(
             )
         )
         await session.flush()
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
+        )
         result = _response(reservation, case.revision)
         await _commit(session)
         return result

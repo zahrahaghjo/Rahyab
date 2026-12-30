@@ -311,7 +311,9 @@ async def matches(session: AsyncSession, case_id: UUID, agent_id: UUID) -> CaseM
     if case is None or case.assigned_agent_id != agent_id:
         raise AppException(404, "CASE_NOT_FOUND", "Case not found")
     items = list(await session.scalars(
-        select(FoundItem).options(selectinload(FoundItem.reports)).where(FoundItem.status != "delivered")
+        select(FoundItem)
+        .options(selectinload(FoundItem.reports))
+        .where(FoundItem.status != "delivered", FoundItem.merged_into_item_id.is_(None))
         .order_by(FoundItem.found_at.desc(), FoundItem.id)
     ))
     results = []
