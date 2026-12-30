@@ -56,7 +56,7 @@ function reservationReportLabel(
   if (reports.length > 0) {
     return reports.map((item) => item.tracking_code).join('، ');
   }
-  return reservation.found_report_id ?? reservation.found_item_id.slice(0, 8);
+  return reservation.found_item_id.slice(0, 8);
 }
 
 export function ReservationPanel({

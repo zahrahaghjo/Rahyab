@@ -524,6 +524,8 @@ async def test_close_without_handover_cancels_active_reservation(
             "reservation_cancelled_on_case_close",
             "case_closed_without_handover",
         }
+        assert all(event.actor_id is not None for event in events)
+        assert all(event.created_at is not None for event in events)
 
 
 async def test_only_assigned_agent_can_reserve(
@@ -550,3 +552,258 @@ async def test_only_assigned_agent_can_reserve(
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "CASE_NOT_FOUND"
+
+
+async def test_handover_requires_active_reservation(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+
+    cancelled = await client.post(
+        f"/api/v1/reservations/{reservation_id}/cancel",
+        json={"reason": "No longer needed", "idempotency_key": str(uuid4())},
+    )
+    assert cancelled.status_code == 200
+
+    handover = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert handover.status_code == 409
+    assert handover.json()["error"]["code"] == "RESERVATION_NOT_ACTIVE"
+
+
+async def test_cancel_requires_reason(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+
+    response = await client.post(
+        f"/api/v1/reservations/{reservation_id}/cancel",
+        json={"reason": "   ", "idempotency_key": str(uuid4())},
+    )
+    assert response.status_code == 422
+
+
+async def test_delivered_item_cannot_be_reserved_again(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    first_case, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    second_case, _ = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_b_id"],
+        accounts_and_trips["passenger_b_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, first_case, item_id)
+    reservation_id = reserved.json()["id"]
+    handover = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert handover.status_code == 200
+
+    response = await reserve_item(client, second_case, item_id)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "ITEM_ALREADY_RESERVED"
+
+    async with session_factory() as session:
+        item = await session.get(FoundItem, item_id)
+        assert item is not None
+        assert item.status == "delivered"
+
+
+async def test_unassigned_agent_cannot_hand_over_item(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    async with session_factory.begin() as session:
+        other_agent = User(
+            username="agent-handover-other",
+            password_hash=hash_password("agent-handover-password"),
+            role="agent",
+        )
+        session.add(other_agent)
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+
+    await login_as(client, "agent-handover-other", "agent-handover-password")
+    response = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CASE_NOT_FOUND"
+
+
+async def test_replayed_handover_does_not_create_second_record(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+    key = uuid4()
+
+    first = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(key)},
+    )
+    second = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(key)},
+    )
+    different_key = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(uuid4())},
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["reservation"]["id"] == second.json()["reservation"]["id"]
+    assert different_key.status_code == 409
+    assert different_key.json()["error"]["code"] == "CASE_NOT_ACTIVE"
+    async with session_factory() as session:
+        history = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+        )
+        assert len(history) == 1
+
+
+async def test_reservation_history_records_agent_name_and_timestamp(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+
+    history_after_reserve = await client.get(f"/api/v1/cases/{case_id}/history")
+    assert history_after_reserve.status_code == 200
+    reserve_entries = history_after_reserve.json()["items"]
+    assert any(entry["event_type"] == "reservation_created" for entry in reserve_entries)
+    created_entry = next(
+        entry for entry in reserve_entries if entry["event_type"] == "reservation_created"
+    )
+    assert created_entry["actor_username"] == "agent-a"
+    assert created_entry["created_at"] is not None
+
+    cancelled = await client.post(
+        f"/api/v1/reservations/{reservation_id}/cancel",
+        json={"reason": "No longer needed", "idempotency_key": str(uuid4())},
+    )
+    assert cancelled.status_code == 200
+
+    history_after_cancel = await client.get(f"/api/v1/cases/{case_id}/history")
+    assert history_after_cancel.status_code == 200
+    cancel_entries = history_after_cancel.json()["items"]
+    assert any(entry["event_type"] == "reservation_cancelled" for entry in cancel_entries)
+    cancelled_entry = next(
+        entry for entry in cancel_entries if entry["event_type"] == "reservation_cancelled"
+    )
+    assert cancelled_entry["actor_username"] == "agent-a"
+    assert cancelled_entry["created_at"] is not None
+    assert cancelled_entry["reservation_id"] == reservation_id
+
+
+async def test_delivered_case_cannot_be_closed_again(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+    handover = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert handover.status_code == 200
+
+    closed_again = await client.patch(
+        f"/api/v1/cases/{case_id}/status",
+        json={
+            "status": "closed",
+            "reason": "Trying to close again",
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert closed_again.status_code == 409
+    assert closed_again.json()["error"]["code"] == "CASE_NOT_ACTIVE"
+
+    async with session_factory() as session:
+        item = await session.get(FoundItem, item_id)
+        reservation = await session.get(Reservation, UUID(reservation_id))
+        case = await session.get(Case, case_id)
+        delivered_history = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_cancelled_on_case_close",
+                )
+            )
+        )
+        assert item is not None and item.status == "delivered"
+        assert reservation is not None and reservation.status == "delivered"
+        assert case is not None and case.status == "closed"
+        assert delivered_history == []

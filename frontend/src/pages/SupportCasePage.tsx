@@ -657,7 +657,7 @@ export function SupportCasePage() {
               >
                 <h3 className="text-sm font-bold text-ink">تاریخچه پرونده</h3>
                 <ul className="mt-2 space-y-2">
-                  {historyQuery.data.items.slice(0, 8).map((entry) => (
+                  {historyQuery.data.items.map((entry) => (
                     <li
                       key={entry.id}
                       className="rounded-xl border border-line bg-page/60 p-3 text-xs leading-5"
