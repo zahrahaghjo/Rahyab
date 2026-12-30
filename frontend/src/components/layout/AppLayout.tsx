@@ -1,10 +1,10 @@
-import { BusFront, FileText, LogOut, UserRound } from 'lucide-react';
+import { BusFront, FileText, Headset, LogOut, UserRound } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
 import wordmark from '../../assets/rahyab-wordmark-ink.svg';
 import { useAuth } from '../../features/auth';
 
-const navItems = [
+const passengerNavItems = [
   { to: '/trips', label: 'سفرهای من', icon: BusFront },
   { to: '/cases', label: 'پرونده‌ها', icon: FileText },
 ];
@@ -12,6 +12,13 @@ const navItems = [
 export function AppLayout() {
   const navigate = useNavigate();
   const { user, logout, isLoggingOut } = useAuth();
+  const navItems =
+    user?.role === 'agent'
+      ? [
+          ...passengerNavItems,
+          { to: '/agent', label: 'پنل پشتیبانی', icon: Headset },
+        ]
+      : passengerNavItems;
 
   async function handleLogout() {
     await logout();

@@ -519,6 +519,48 @@ describe('ChatThread retry', () => {
     expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(2);
   });
 
+  it('hides superseded empty attempts and shows one placeholder for the latest failure', async () => {
+    const server = createChatServer([
+      makeMessage({
+        id: 'passenger-1',
+        role: 'passenger',
+        content: 'Where is my bag?',
+        created_at: '2026-01-01T10:00:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-1',
+        role: 'assistant',
+        content: '',
+        stream_status: 'failed',
+        can_retry: false,
+        created_at: '2026-01-01T10:01:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-2',
+        role: 'assistant',
+        content: '',
+        stream_status: 'failed',
+        can_retry: false,
+        created_at: '2026-01-01T10:02:00Z',
+      }),
+      makeMessage({
+        id: 'assistant-3',
+        role: 'assistant',
+        content: '',
+        stream_status: 'failed',
+        can_retry: true,
+        created_at: '2026-01-01T10:03:00Z',
+      }),
+    ]);
+    renderThread(server);
+
+    await screen.findByText('پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.');
+    expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(1);
+    expect(
+      screen.getAllByRole('button', { name: 'درخواست دوباره' }),
+    ).toHaveLength(1);
+  });
+
   it('keeps existing send and stop-stream behavior working', async () => {
     const server = createChatServer([], {
       onStream: ({ body, signal }) => {

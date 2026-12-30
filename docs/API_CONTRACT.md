@@ -83,6 +83,18 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 - Handover: `idempotency_key`
 - Case claim/reassignment/close: operation-specific idempotency key; reassignment/closure reason where applicable
 
+### Found items and driver reports
+
+- These endpoints are available only to authenticated agents/admins. `POST /found-items` accepts `vehicle_id` (nullable), `item_type`, `description`, `location`, `private_marker`, and `found_at`. It creates a physical item and a separate active driver report with a unique `F-######` tracking code and returns both IDs.
+- `GET /found-items` is paginated and supports `q` (description or tracking code), `item_type`, `vehicle_id`, and `status` filters. `GET /found-items/{item_id}` returns the item and its reports.
+- `PATCH /found-items/{item_id}` updates supplied item fields and synchronizes copied descriptive fields on its reports so searches and comparisons use current data.
+- `GET /found-reports` searches report tracking codes and descriptions and supports item-type, vehicle, and status filters. `PATCH /found-reports/{report_id}` updates that report without changing its tracking code or another report's details.
+- `POST /found-reports/merge` accepts `source_tracking_code`, `target_tracking_code`, and a nonblank `reason`. It explicitly merges the source into the target, preserves both tracking codes, and returns the canonical item ID and shared item status. It rejects two active reservations and terminal delivered items with 409; replaying the same completed merge returns its canonical result.
+- `POST /reservations` resolves a submitted `found_item_id` through any merged-item aliases before availability checks and persistence. A stale client may submit an old item ID; the response and reservation record use the canonical item ID. Replaying the same idempotency key with either the alias or canonical ID returns the same reservation.
+- `GET /found-reports/{report_id}/duplicates` returns active candidate reports with deterministic scores and field-level reasons. It never merges automatically; agents must explicitly call the merge endpoint.
+- `GET /cases/{case_id}/matches` is restricted to the currently assigned agent. It returns candidate items, a deterministic score, and field-level reasons; unmatched candidates remain in the result with score zero.
+- `private_marker` is only returned by support-only found-item endpoints. It must not be included in passenger responses or AI/model inputs.
+
 Do not include `private_marker` in passenger-facing response schemas or AI inputs.
 
 ## Passenger chat integration
@@ -125,6 +137,45 @@ If an agent claims the case, the stream emits an error with code `STREAM_CANCELL
 even before the first text delta. The assistant reply stays cancelled. An empty
 provider response while AI still owns the case yields `AI_PROVIDER_ERROR`.
 Replayed nonfinal responses use STREAM_STREAMING, STREAM_FAILED or STREAM_CANCELLED.
+
+## Reservation, cancellation, and handover
+
+These endpoints require an authenticated `agent` who is currently assigned to
+the case. State-changing requests require an allowed `Origin`. All writes lock
+the case and physical item as needed and commit their state and history together.
+
+- `POST /reservations` accepts `case_id`, `found_item_id`, a nonblank `reason`,
+  and a UUID `idempotency_key`. It creates one active reservation and changes
+  the physical item's status from `free` to `reserved`. Replaying the same key
+  and payload returns the existing reservation. A key reused with different
+  data returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The response includes the
+  reservation fields and the resulting `case_revision`.
+- `GET /reservations/{reservation_id}` returns the reservation only to the
+  currently assigned agent of its case.
+- `POST /reservations/{reservation_id}/cancel` accepts a nonblank `reason` and
+  UUID `idempotency_key`. It changes an active reservation to `cancelled` and
+  the physical item to `free`. A replay addresses that reservation only; it
+  never cancels a later reservation for the same item. The response includes
+  the resulting `case_revision`.
+- `POST /reservations/{reservation_id}/handover` accepts a UUID
+  `idempotency_key`. It requires an active reservation and atomically marks the
+  reservation and item `delivered`, closes the case, records history, and adds
+  one public confirmation message to the passenger chat. A replay does not add
+  another message or history entry.
+- `PATCH /cases/{case_id}/status` accepts `{"status":"closed","reason":"...","idempotency_key":"<uuid>"}`
+  to close without handover. The required reason is also used to cancel any
+  active reservation and release its item in the same transaction.
+- `GET /cases/{case_id}/history` returns paginated lifecycle events for the
+  currently assigned agent, including event type, reservation ID, actor name,
+  previous/next agent names when present, reason, and timestamp.
+
+Reservation statuses are `active`, `cancelled`, and `delivered`; physical item
+statuses are `free`, `reserved`, and `delivered`. Delivered items are terminal.
+Database partial unique indexes allow at most one active reservation per item
+and per case. Expected conflicts return 409, including `ITEM_ALREADY_RESERVED`,
+`CASE_ALREADY_RESERVED`, `CASE_NOT_ACTIVE`, `RESERVATION_NOT_ACTIVE`,
+`RESERVATION_STATE_CONFLICT`, `RESERVATION_CONFLICT`, and
+`IDEMPOTENCY_KEY_CONFLICT`.
 
 ## SSE contract
 

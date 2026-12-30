@@ -1,0 +1,420 @@
+import asyncio
+import os
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.schema import CreateSchema, DropSchema
+from sqlalchemy.pool import StaticPool
+
+from app.database.base import Base
+from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
+from app.modules.auth.security import hash_password
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def session_factory(monkeypatch):
+    url = os.getenv("TEST_DATABASE_URL")
+    schema = "reservation_test_" + uuid4().hex if url else None
+    engine = (
+        create_async_engine(url, execution_options={"schema_translate_map": {None: schema}})
+        if url
+        else create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    )
+    try:
+        async with engine.begin() as connection:
+            if schema:
+                await connection.execute(CreateSchema(schema))
+            await connection.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            yield factory
+        finally:
+            if schema:
+                async with engine.begin() as connection:
+                    await connection.execute(DropSchema(schema, cascade=True))
+    finally:
+        await engine.dispose()
+
+
+async def login_as(client: AsyncClient, username: str, password: str) -> None:
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200
+
+
+async def make_case_and_item(session_factory, agent_id: UUID, passenger_id: UUID, trip_id: UUID):
+    async with session_factory.begin() as session:
+        case = Case(
+            passenger_id=passenger_id,
+            trip_id=trip_id,
+            assigned_agent_id=agent_id,
+            item_type="electronics",
+            description="Lost earbuds",
+            status="in_progress",
+        )
+        item = FoundItem(
+            item_type="electronics",
+            description="Earbud case",
+            location="Rear seat",
+            private_marker="Blue triangle sticker",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add_all([case, item])
+        await session.flush()
+        return case.id, item.id
+
+
+async def reserve_item(client, case_id: UUID, item_id: UUID, key: UUID | None = None):
+    return await client.post(
+        "/api/v1/reservations",
+        json={
+            "case_id": str(case_id),
+            "found_item_id": str(item_id),
+            "reason": "Passenger description matches",
+            "idempotency_key": str(key or uuid4()),
+        },
+    )
+
+
+async def test_only_one_concurrent_reservation_wins(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    if session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Concurrent reservation locking requires PostgreSQL")
+    first_case, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    second_case, _ = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_b_id"],
+        accounts_and_trips["passenger_b_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+
+    first, second = await asyncio.gather(
+        reserve_item(client, first_case, item_id),
+        reserve_item(client, second_case, item_id),
+    )
+
+    assert sorted([first.status_code, second.status_code]) == [201, 409]
+    assert any(
+        response.status_code == 409
+        and response.json()["error"]["code"] in {"ITEM_ALREADY_RESERVED", "RESERVATION_CONFLICT"}
+        for response in (first, second)
+    )
+    async with session_factory() as session:
+        active = list(
+            await session.scalars(
+                select(Reservation).where(
+                    Reservation.found_item_id == item_id,
+                    Reservation.status == "active",
+                )
+            )
+        )
+        item = await session.get(FoundItem, item_id)
+        assert len(active) == 1
+        assert item.status == "reserved"
+
+
+async def test_reservation_replay_does_not_create_a_second_record(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    key = uuid4()
+
+    first = await reserve_item(client, case_id, item_id, key)
+    replay = await reserve_item(client, case_id, item_id, key)
+    conflict = await client.post(
+        "/api/v1/reservations",
+        json={
+            "case_id": str(case_id),
+            "found_item_id": str(item_id),
+            "reason": "Different reason",
+            "idempotency_key": str(key),
+        },
+    )
+
+    assert first.status_code == replay.status_code == 201
+    assert first.json()["id"] == replay.json()["id"]
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    async with session_factory() as session:
+        records = list(
+            await session.scalars(
+                select(Reservation).where(Reservation.case_id == case_id)
+            )
+        )
+        assert len(records) == 1
+
+
+async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, source_item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    async with session_factory.begin() as session:
+        target_item = FoundItem(
+            item_type="electronics",
+            description="Earbud case",
+            location="Front seat",
+            private_marker="Blue triangle sticker",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add(target_item)
+        await session.flush()
+        source_report = FoundReport(
+            tracking_code="F-710091",
+            found_item_id=source_item_id,
+            item_type="electronics",
+            description="Earbud case",
+            location="Rear seat",
+            found_at=datetime.now(timezone.utc),
+            status="active",
+        )
+        target_report = FoundReport(
+            tracking_code="F-820091",
+            found_item_id=target_item.id,
+            item_type="electronics",
+            description="Earbud case",
+            location="Front seat",
+            found_at=target_item.found_at,
+            status="active",
+        )
+        session.add_all([source_report, target_report])
+        canonical_item_id = target_item.id
+
+    await login_as(client, "agent-a", "agent-a-password")
+    merged = await client.post(
+        "/api/v1/found-reports/merge",
+        json={
+            "source_tracking_code": "F-710091",
+            "target_tracking_code": "F-820091",
+            "reason": "Confirmed private clue",
+        },
+    )
+    assert merged.status_code == 200, merged.text
+
+    # Simulate a browser that still submits the item ID it loaded before merge.
+    response = await reserve_item(client, case_id, source_item_id)
+    assert response.status_code == 201, response.text
+    assert UUID(response.json()["found_item_id"]) == canonical_item_id
+    async with session_factory() as session:
+        source_item = await session.get(FoundItem, source_item_id)
+        canonical_item = await session.get(FoundItem, canonical_item_id)
+        reservation = await session.get(Reservation, UUID(response.json()["id"]))
+        assert source_item.merged_into_item_id == canonical_item_id
+        assert source_item.status == "free"
+        assert canonical_item.status == "reserved"
+        assert reservation.found_item_id == canonical_item_id
+
+
+async def test_replaying_old_cancellation_does_not_release_new_reservation(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    first_case, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    second_case, _ = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_b_id"],
+        accounts_and_trips["passenger_b_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    first = await reserve_item(client, first_case, item_id)
+    first_reservation_id = first.json()["id"]
+    cancel_body = {"reason": "Mismatch after inspection", "idempotency_key": str(uuid4())}
+
+    cancelled = await client.post(
+        f"/api/v1/reservations/{first_reservation_id}/cancel",
+        json=cancel_body,
+    )
+    second = await reserve_item(client, second_case, item_id)
+    replay = await client.post(
+        f"/api/v1/reservations/{first_reservation_id}/cancel",
+        json=cancel_body,
+    )
+
+    assert cancelled.status_code == 200
+    assert second.status_code == 201, second.text
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "cancelled"
+    async with session_factory() as session:
+        item = await session.get(FoundItem, item_id)
+        active = await session.scalar(
+            select(Reservation).where(
+                Reservation.id == UUID(second.json()["id"]),
+                Reservation.status == "active",
+            )
+        )
+        assert item.status == "reserved"
+        assert active is not None
+
+
+async def test_handover_is_atomic_and_idempotent(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = reserved.json()["id"]
+    handover_body = {"idempotency_key": str(uuid4())}
+
+    first = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json=handover_body,
+    )
+    replay = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json=handover_body,
+    )
+
+    assert first.status_code == replay.status_code == 200
+    assert first.json()["reservation"]["id"] == replay.json()["reservation"]["id"]
+    assert first.json()["reservation"]["status"] == replay.json()["reservation"]["status"]
+    assert first.json()["case"] == replay.json()["case"]
+    history_response = await client.get(f"/api/v1/cases/{case_id}/history")
+    assert history_response.status_code == 200
+    assert history_response.json()["total"] == 2
+    assert all(
+        entry["actor_username"] == "agent-a" and entry["created_at"]
+        for entry in history_response.json()["items"]
+    )
+    async with session_factory() as session:
+        reservation = await session.get(Reservation, UUID(reservation_id))
+        item = await session.get(FoundItem, item_id)
+        case = await session.get(Case, case_id)
+        messages = list(
+            await session.scalars(
+                select(Message).where(
+                    Message.case_id == case_id,
+                    Message.role == "agent",
+                    Message.visibility == "public",
+                )
+            )
+        )
+        history = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+        )
+        assert reservation.status == "delivered"
+        assert item.status == "delivered"
+        assert case.status == "closed"
+        assert len(messages) == 1
+        assert len(history) == 1
+
+
+async def test_close_without_handover_cancels_active_reservation(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+
+    closed = await client.patch(
+        f"/api/v1/cases/{case_id}/status",
+        json={
+            "status": "closed",
+            "reason": "No matching item was confirmed",
+            "idempotency_key": str(uuid4()),
+        },
+    )
+
+    assert reserved.status_code == 201
+    assert closed.status_code == 200
+    async with session_factory() as session:
+        reservation = await session.get(Reservation, UUID(reserved.json()["id"]))
+        item = await session.get(FoundItem, item_id)
+        case = await session.get(Case, case_id)
+        events = list(
+            await session.scalars(
+                select(CaseHistory).where(CaseHistory.case_id == case_id)
+            )
+        )
+        assert reservation.status == "cancelled"
+        assert reservation.cancelled_reason == "No matching item was confirmed"
+        assert item.status == "free"
+        assert case.status == "closed"
+        assert {event.event_type for event in events} == {
+            "reservation_created",
+            "reservation_cancelled_on_case_close",
+            "case_closed_without_handover",
+        }
+
+
+async def test_only_assigned_agent_can_reserve(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    async with session_factory.begin() as session:
+        other_agent = User(
+            username="agent-b",
+            password_hash=hash_password("agent-b-password"),
+            role="agent",
+        )
+        session.add(other_agent)
+    await login_as(client, "agent-b", "agent-b-password")
+
+    response = await reserve_item(client, case_id, item_id)
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CASE_NOT_FOUND"
