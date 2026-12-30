@@ -1,3 +1,4 @@
+import type { Reservation } from '../reservations/types';
 import type { Trip } from '../trips/types';
 
 export type CaseStatus =
@@ -27,6 +28,24 @@ export interface CaseSummary {
 
 export interface CaseDetail extends CaseSummary {
   trip: Trip;
+}
+
+export interface AgentCaseSummary extends CaseSummary {
+  passenger: Operator;
+  latest_public_message: string | null;
+}
+
+export interface AgentCaseDetail extends AgentCaseSummary {
+  trip: Trip;
+  assignment_version: number;
+  reservation: Reservation | null;
+}
+
+export interface AgentCaseListResponse {
+  items: AgentCaseSummary[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface CaseListResponse {

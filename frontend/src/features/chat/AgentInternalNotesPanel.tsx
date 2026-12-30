@@ -1,4 +1,4 @@
-import { ChevronDown, LockKeyhole } from 'lucide-react';
+import { ChevronDown, LoaderCircle, LockKeyhole } from 'lucide-react';
 import type { FormEvent } from 'react';
 
 import { Badge } from '../../components/common/Badge';
@@ -17,6 +17,9 @@ interface AgentInternalNotesPanelProps {
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  disabled?: boolean;
+  submitting?: boolean;
+  error?: string;
 }
 
 export function AgentInternalNotesPanel({
@@ -24,6 +27,9 @@ export function AgentInternalNotesPanel({
   draft,
   onDraftChange,
   onSubmit,
+  disabled = false,
+  submitting = false,
+  error = '',
 }: AgentInternalNotesPanelProps) {
   return (
     <Card className="overflow-hidden border-amber-200/80 bg-amber-50/30">
@@ -48,8 +54,8 @@ export function AgentInternalNotesPanel({
 
         <div className="border-t border-amber-200/70 px-4 pb-4 pt-3 sm:px-5">
           <p className="text-xs leading-5 text-muted">
-            این یادداشت‌ها از گفت‌وگوی مسافر جدا هستند و برای او نمایش داده
-            نمی‌شوند.
+            این یادداشت‌ها از گفت‌وگوی مسافر جدا هستند و برای او یا هوش مصنوعی
+            نمایش داده نمی‌شوند.
           </p>
           {notes.length > 0 ? (
             <ul aria-label="یادداشت‌های داخلی" className="mt-3 space-y-2">
@@ -62,7 +68,7 @@ export function AgentInternalNotesPanel({
                     <span className="font-semibold">{item.author}</span>
                     <time>{item.time}</time>
                   </div>
-                  <p className="mt-2 text-sm leading-6 text-ink">
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink">
                     {item.content}
                   </p>
                 </li>
@@ -84,15 +90,38 @@ export function AgentInternalNotesPanel({
             <textarea
               id="internal-note"
               value={draft}
+              disabled={disabled || submitting}
               onChange={(event) => onDraftChange(event.target.value)}
               placeholder="این متن فقط برای کارشناسان پشتیبانی نمایش داده می‌شود…"
               rows={3}
-              className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand"
+              className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand disabled:opacity-70"
             />
-            <Button type="submit" variant="secondary" disabled={!draft.trim()}>
-              <LockKeyhole size={15} aria-hidden="true" />
+            {error && (
+              <p role="alert" className="text-xs text-red-600">
+                {error}
+              </p>
+            )}
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={disabled || submitting || !draft.trim()}
+            >
+              {submitting ? (
+                <LoaderCircle
+                  className="animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <LockKeyhole size={15} aria-hidden="true" />
+              )}
               <span className="mr-2">ثبت یادداشت</span>
             </Button>
+            {disabled && draft && (
+              <p className="text-[11px] text-muted">
+                پیش‌نویس شما حفظ شده است؛ فقط کارشناس مسئول می‌تواند یادداشت ثبت
+                کند.
+              </p>
+            )}
           </form>
         </div>
       </details>

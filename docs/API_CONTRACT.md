@@ -216,3 +216,46 @@ returned ID and version. These routes are implemented in
 `backend/app/modules/summaries/router.py`; see the [request, response and error
 examples](../backend/app/modules/summaries/README.md). Realtime events are not
 part of `develop`'s implemented API; see `docs/ARCHITECTURE.md` for that status.
+
+## Support agent panel
+
+The support endpoints use the same cookie authentication and Origin checks as
+other protected routes. The panel is available to the `agent` role only.
+
+- `GET /cases` is role-aware. For an agent it returns `AgentCaseListResponse`
+  with `passenger`, `latest_public_message`, and the standard case fields.
+  Query filters: `queue=waiting|mine|closed`, `q` (tracking code or username),
+  and `item_type`; pagination uses `page` and `page_size`.
+- `GET /cases/{case_id}` returns `AgentCaseDetail` for agents. It adds the
+  passenger, trip, `assignment_version`, latest public message, and the latest
+  reservation (active reservation first) to the case summary.
+- `POST /cases/{case_id}/claim` accepts optional `reason` and
+  `idempotency_key`. Only an unassigned `ai_handling` or `waiting_agent` case can
+  be claimed. The operation locks the case, sets `in_progress`, increments
+  `assignment_version` and `revision`, records `case_claimed` history, and
+  cancels an active assistant stream. A competing claim returns 409
+  `CASE_ALREADY_ASSIGNED`.
+- `POST /cases/{case_id}/assign` accepts `agent_id`, required `reason`, and
+  optional `idempotency_key`. Only the current agent can reassign. The target
+  must be an `agent`. History records `case_reassigned` with actor, previous
+  agent, next agent, reason, and time. Stale agents receive 404.
+- `POST /cases/{case_id}/escalate` is passenger-only. It moves an
+  `ai_handling` case to `waiting_agent`, increments `assignment_version` and
+  `revision`, records `case_escalated`, and stops AI ownership.
+- `GET /cases/{case_id}/support/messages` returns the public message history
+  newest-first for agents. Internal notes are excluded.
+- `POST /cases/{case_id}/messages` accepts `content` and `client_message_id`.
+  Only the current assigned agent can send. It creates one public `agent`
+  message, increments the case revision, and is idempotent per case and
+  `client_message_id`. Closed cases return 409 `CASE_CLOSED`.
+- `GET /cases/{case_id}/internal-notes` returns support-only notes newest-first
+  with `author_username`. `POST /cases/{case_id}/internal-notes` accepts
+  `content` and `client_message_id` and has the same current-agent,
+  idempotency, and closed-case rules as public replies. Internal notes are
+  never returned by passenger message history or included in AI inputs.
+- `GET /found-reports/{report_id}/matches` returns deterministic candidate
+  case scores and field-level reasons for a found report. It includes
+  unmatched open cases with score zero and never includes `private_marker`.
+- Existing reservation, cancellation, handover, close, history, summary, and
+  found-item endpoints keep their documented contracts.
+

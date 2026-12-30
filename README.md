@@ -119,19 +119,18 @@ alembic revision --autogenerate -m "describe_change"
 alembic upgrade head
 ```
 
-**Temporary test seed:** after applying migrations, run this from `backend/`:
+**Demo seed:** after applying migrations, run this from `backend/`:
 
 ```bash
 python seed.py
 ```
 
-Temporary local test account:
+Seed accounts:
 
-- Username: `test-passenger`
-- Password: `test-passenger-password`
-- Role: `passenger`
+- Passengers: `passenger-a` / `passenger-a-password`, `passenger-b` / `passenger-b-password`
+- Support agents: `agent-a` / `agent-a-password`, `agent-b` / `agent-b-password`
 
-The seed is idempotent and resets the temporary account's password and role when run again. It also seeds one vehicle and two sample trips for `test-passenger`: one completed trip and one active trip. The full seed (two passengers, two support agents, same-vehicle trips at 19:24 and 19:51, another-vehicle trip for each passenger, four independent chats, and one additional case) is still not implemented.
+The seed is idempotent. It resets account passwords and roles, and creates shared-vehicle trips at 19:24 and 19:51 UTC, one different-vehicle trip for each passenger, four independent passenger chats, one additional closed case, and one free driver report with a private marker.
 
 ## Architecture
 

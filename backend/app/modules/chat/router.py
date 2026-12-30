@@ -11,12 +11,20 @@ from app.models.message import Message
 from app.models.user import User
 from app.modules.auth.dependencies import SessionDependency, require_roles
 
+from . import support_service
 from .attempts import ai_owned, expire, prepare
 from .response import ChatResponse
-from .schemas import ChatStreamRequest, MessageReference, PublicMessage
+from .schemas import (
+    ChatStreamRequest,
+    InternalNoteResponse,
+    MessageReference,
+    PublicMessage,
+    SupportMessageRequest,
+)
 from .service import owned_case
 
 PassengerDependency = Annotated[User, Depends(require_roles("passenger"))]
+AgentDependency = Annotated[User, Depends(require_roles("agent"))]
 
 router = APIRouter(
     prefix="/cases/{case_id}",
@@ -60,6 +68,90 @@ async def messages(
         page=page.page,
         page_size=page.page_size,
         total=page.total,
+    )
+
+
+@router.get(
+    "/support/messages",
+    response_model=PaginatedResponse[PublicMessage],
+    tags=["Support chat"],
+)
+async def support_messages(
+    case_id: UUID,
+    agent: AgentDependency,
+    session: SessionDependency,
+    params: PaginationParams = Depends(),
+):
+    del agent
+    items, total = await support_service.agent_public_messages(
+        session, case_id, page=params.page, page_size=params.page_size
+    )
+    return PaginatedResponse[PublicMessage](
+        items=items, total=total, page=params.page, page_size=params.page_size
+    )
+
+
+@router.post(
+    "/messages",
+    response_model=PublicMessage,
+    status_code=201,
+    tags=["Support chat"],
+)
+async def create_agent_reply(
+    case_id: UUID,
+    data: SupportMessageRequest,
+    agent: AgentDependency,
+    session: SessionDependency,
+) -> PublicMessage:
+    return await support_service.create_agent_message(
+        session,
+        case_id,
+        agent.id,
+        agent.username,
+        data,
+        visibility="public",
+    )
+
+
+@router.get(
+    "/internal-notes",
+    response_model=PaginatedResponse[InternalNoteResponse],
+    tags=["Support chat"],
+)
+async def list_internal_notes(
+    case_id: UUID,
+    agent: AgentDependency,
+    session: SessionDependency,
+    params: PaginationParams = Depends(),
+):
+    del agent
+    items, total = await support_service.internal_notes(
+        session, case_id, page=params.page, page_size=params.page_size
+    )
+    return PaginatedResponse[InternalNoteResponse](
+        items=items, total=total, page=params.page, page_size=params.page_size
+    )
+
+
+@router.post(
+    "/internal-notes",
+    response_model=InternalNoteResponse,
+    status_code=201,
+    tags=["Support chat"],
+)
+async def create_internal_note(
+    case_id: UUID,
+    data: SupportMessageRequest,
+    agent: AgentDependency,
+    session: SessionDependency,
+) -> InternalNoteResponse:
+    return await support_service.create_agent_message(
+        session,
+        case_id,
+        agent.id,
+        agent.username,
+        data,
+        visibility="internal",
     )
 
 

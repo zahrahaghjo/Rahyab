@@ -21,3 +21,12 @@ export interface MessageListResponse {
   page: number;
   page_size: number;
 }
+
+export interface InternalNote {
+  id: string;
+  role: MessageRole;
+  content: string;
+  created_at: string;
+  client_message_id: string | null;
+  author_username: string | null;
+}

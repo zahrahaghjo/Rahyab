@@ -1,61 +1,42 @@
-import { Headset, Send, UserRound } from 'lucide-react';
-import { useState } from 'react';
+import {
+  ArrowLeftRight,
+  Headset,
+  LoaderCircle,
+  Send,
+  UserRound,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
 import { Link, useParams } from 'react-router-dom';
 
+import { getApiErrorCode, getApiErrorMessage } from '../api/apiError';
+import {
+  useAssignCaseMutation,
+  useClaimCaseMutation,
+  useCreateInternalNoteMutation,
+  useGetAgentCaseQuery,
+  useGetAgentsQuery,
+  useGetCaseHistoryQuery,
+  useGetCaseMatchesQuery,
+  useGetInternalNotesQuery,
+  useGetSupportMessagesQuery,
+  useSendAgentReplyMutation,
+} from '../api/supportCasesApi';
 import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
+import { ErrorState } from '../components/common/ErrorState';
+import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
-import { agentCaseFixtures } from '../features/cases/agentFixtures';
+import { useScopedDraft } from '../hooks/useScopedDraft';
+import { useAuth } from '../features/auth';
+import type { AgentCaseDetail } from '../features/cases/types';
 import { AgentInternalNotesPanel } from '../features/chat/AgentInternalNotesPanel';
 import type { AgentInternalNote } from '../features/chat/AgentInternalNotesPanel';
 import { ReservationPanel } from '../features/reservations/ReservationPanel';
-
-interface ConversationEntry {
-  id: string;
-  sender: string;
-  content: string;
-  time: string;
-}
-
-const publicFixtures: Record<string, ConversationEntry[]> = {
-  'agent-case-104': [
-    {
-      id: 'public-104-1',
-      sender: 'سارا م.',
-      content:
-        'کوله‌پشتی مشکی‌ام را نزدیک صندلی ۱۲ جا گذاشتم. یک دفترچه سبز داخل آن است.',
-      time: '۰۸:۰۵',
-    },
-    {
-      id: 'public-104-2',
-      sender: 'کارشناس سارا',
-      content:
-        'ممنون از توضیحتان. گزارش را بررسی می‌کنیم و همین‌جا به شما اطلاع می‌دهیم.',
-      time: '۰۸:۱۲',
-    },
-  ],
-  'agent-case-101': [
-    {
-      id: 'public-101-1',
-      sender: 'ندا ک.',
-      content: 'بعد از پیاده‌شدن از خودرو متوجه شدم کوله‌پشتی مشکی‌ام نیست.',
-      time: '۰۸:۴۲',
-    },
-  ],
-};
-
-const internalNoteFixtures: Record<string, AgentInternalNote[]> = {
-  'agent-case-104': [
-    {
-      id: 'note-104-1',
-      author: 'کارشناس نمایشی',
-      content: 'پیش از پاسخ، گزارش راننده را برای نشانهٔ دفترچهٔ سبز بررسی کنید.',
-      time: '۰۸:۲۰',
-    },
-  ],
-};
+import { SupportSummaryPanel } from '../features/summaries/SupportSummaryPanel';
+import { formatDateTime, formatTime } from '../utils/formatDate';
 
 const caseStatusMeta = {
   ai_handling: { label: 'در حال بررسی هوشمند', tone: 'info' },
@@ -64,65 +45,272 @@ const caseStatusMeta = {
   closed: { label: 'بسته‌شده', tone: 'success' },
 } as const;
 
-function formatTime(value: string) {
-  return new Intl.DateTimeFormat('fa-IR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
+const roleLabels: Record<string, string> = {
+  passenger: 'مسافر',
+  agent: 'کارشناس',
+  assistant: 'دستیار هوشمند',
+  system: 'سامانه',
+};
+
+const eventLabels: Record<string, string> = {
+  case_claimed: 'ارجاع پرونده به کارشناس',
+  case_assigned: 'تخصیص کارشناس',
+  case_reassigned: 'تغییر کارشناس مسئول',
+  case_escalated: 'ارجاع به پشتیبانی',
+  case_closed_without_handover: 'بستن پرونده بدون تحویل',
+  reservation_created: 'ثبت رزرو',
+  reservation_cancelled: 'لغو رزرو',
+  reservation_cancelled_on_case_close: 'لغو رزرو هنگام بستن پرونده',
+  reservation_delivered: 'ثبت تحویل وسیله',
+};
+
+function displayEventType(type: string) {
+  return eventLabels[type] ?? type;
 }
 
 export function SupportCasePage() {
   const { caseId } = useParams();
-  const caseItem = agentCaseFixtures.find((item) => item.id === caseId);
-  const [messages, setMessages] = useState(
-    () => publicFixtures[caseId ?? ''] ?? [],
+  const { user } = useAuth();
+  const [stableCase, setStableCase] = useState<AgentCaseDetail | undefined>();
+
+  const caseQuery = useGetAgentCaseQuery(caseId ?? '', {
+    skip: !caseId,
+    pollingInterval: caseId ? 1500 : 0,
+  });
+  const messagesQuery = useGetSupportMessagesQuery(
+    { caseId: caseId ?? '' },
+    { skip: !caseId, pollingInterval: caseId ? 1500 : 0 },
   );
-  const [notes, setNotes] = useState(
-    () => internalNoteFixtures[caseId ?? ''] ?? [],
+  const notesQuery = useGetInternalNotesQuery(
+    { caseId: caseId ?? '' },
+    { skip: !caseId, pollingInterval: caseId ? 1500 : 0 },
   );
-  const [reply, setReply] = useState('');
-  const [note, setNote] = useState('');
+
+  const caseItem = stableCase ?? caseQuery.data;
+  const isAssignedToMe =
+    !!caseItem &&
+    !!user &&
+    user.role === 'agent' &&
+    caseItem.assigned_operator?.id === user.id;
+  const canWrite = isAssignedToMe && caseItem?.status !== 'closed';
+  const isClaimable =
+    !!caseItem &&
+    caseItem.assigned_operator === null &&
+    (caseItem.status === 'ai_handling' || caseItem.status === 'waiting_agent');
+
+  const historyQuery = useGetCaseHistoryQuery(
+    { caseId: caseId ?? '' },
+    {
+      skip: !caseId || !isAssignedToMe,
+      pollingInterval: isAssignedToMe ? 2000 : 0,
+    },
+  );
+  const matchesQuery = useGetCaseMatchesQuery(caseId ?? '', {
+    skip: !caseId || !isAssignedToMe,
+  });
+  const agentsQuery = useGetAgentsQuery(undefined, {
+    skip: !isAssignedToMe || caseItem?.status === 'closed',
+  });
+
+  const [claimCase, claimState] = useClaimCaseMutation();
+  const [assignCase, assignState] = useAssignCaseMutation();
+  const [sendReply, sendReplyState] = useSendAgentReplyMutation();
+  const [createNote, createNoteState] = useCreateInternalNoteMutation();
+
+  const [replyDraft, setReplyDraft, clearReplyDraft] = useScopedDraft(
+    user?.id,
+    `case:${caseId ?? ''}:reply`,
+  );
+  const [noteDraft, setNoteDraft, clearNoteDraft] = useScopedDraft(
+    user?.id,
+    `case:${caseId ?? ''}:note`,
+  );
+  const [assignReason, setAssignReason, clearAssignReason] = useScopedDraft(
+    user?.id,
+    `case:${caseId ?? ''}:assign-reason`,
+  );
+  const [targetAgentId, setTargetAgentId] = useState('');
+  const [replyError, setReplyError] = useState('');
+  const [noteError, setNoteError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
+  const claimKey = useRef<string | null>(null);
+  const assignKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    const latest = caseQuery.data;
+    if (!latest) return;
+    // Polling can deliver an older read after a newer response. Keep the newer revision.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setStableCase((previous) => {
+      if (!previous || previous.id !== latest.id) return latest;
+      return latest.revision >= previous.revision ? latest : previous;
+    });
+  }, [caseQuery.data]);
+
+  const messages = useMemo(() => {
+    const items = messagesQuery.data?.items ?? [];
+    const unique = new Map(items.map((item) => [item.id, item]));
+    return [...unique.values()].sort(
+      (left, right) =>
+        new Date(left.created_at).getTime() -
+          new Date(right.created_at).getTime() ||
+        left.id.localeCompare(right.id),
+    );
+  }, [messagesQuery.data]);
+
+  const notes: AgentInternalNote[] = useMemo(
+    () =>
+      (notesQuery.data?.items ?? []).map((note) => ({
+        id: note.id,
+        content: note.content,
+        author: note.author_username ?? 'کارشناس',
+        time: formatDateTime(note.created_at),
+      })),
+    [notesQuery.data],
+  );
+
+  if (!caseId) {
+    return (
+      <EmptyState
+        title="پرونده پیدا نشد"
+        description="نشانی پرونده درست نیست."
+      />
+    );
+  }
+
+  if (caseQuery.isLoading && !caseItem) {
+    return (
+      <section className="space-y-4">
+        <Link
+          to="/agent"
+          className="inline-flex rounded-lg text-sm font-medium text-brand hover:text-brand-strong"
+        >
+          بازگشت به پیشخوان
+        </Link>
+        <LoadingState label="در حال دریافت پرونده..." />
+      </section>
+    );
+  }
+
+  if (caseQuery.isError && !caseItem) {
+    const status =
+      typeof caseQuery.error === 'object' &&
+      caseQuery.error !== null &&
+      'status' in caseQuery.error
+        ? caseQuery.error.status
+        : undefined;
+    const missing =
+      status === 404 || getApiErrorCode(caseQuery.error) === 'CASE_NOT_FOUND';
+    return (
+      <section className="space-y-4">
+        <Link
+          to="/agent"
+          className="inline-flex rounded-lg text-sm font-medium text-brand hover:text-brand-strong"
+        >
+          بازگشت به پیشخوان
+        </Link>
+        {missing ? (
+          <EmptyState
+            title="پرونده پیدا نشد"
+            description="این پرونده در دسترس حساب شما نیست."
+          />
+        ) : (
+          <ErrorState
+            title="دریافت پرونده ناموفق بود"
+            message={getApiErrorMessage(caseQuery.error)}
+            onRetry={() => void caseQuery.refetch()}
+            isRetrying={caseQuery.isFetching}
+          />
+        )}
+      </section>
+    );
+  }
 
   if (!caseItem) {
     return (
       <EmptyState
         title="پرونده پیدا نشد"
-        description="این پرونده در داده‌های نمونه وجود ندارد."
+        description="این پرونده در دسترس حساب شما نیست."
       />
     );
   }
 
   const status = caseStatusMeta[caseItem.status];
 
-  function submitReply(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!reply.trim()) return;
-    setMessages((current) => [
-      ...current,
-      {
-        id: `reply-${Date.now()}`,
-        sender: 'کارشناس',
-        content: reply.trim(),
-        time: formatTime(new Date().toISOString()),
-      },
-    ]);
-    setReply('');
+  async function handleClaim() {
+    if (!caseId) return;
+    setActionError('');
+    setActionNotice('');
+    claimKey.current ??= crypto.randomUUID();
+    try {
+      await claimCase({
+        caseId,
+        idempotency_key: claimKey.current,
+      }).unwrap();
+      claimKey.current = null;
+      setActionNotice('پرونده به شما ارجاع شد و وضعیت آن در حال پیگیری است.');
+    } catch (caught) {
+      setActionError(getApiErrorMessage(caught));
+    }
   }
 
-  function submitNote(event: React.FormEvent<HTMLFormElement>) {
+  async function handleAssign(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!note.trim()) return;
-    setNotes((current) => [
-      ...current,
-      {
-        id: `note-${Date.now()}`,
-        author: 'کارشناس',
-        content: note.trim(),
-        time: formatTime(new Date().toISOString()),
-      },
-    ]);
-    setNote('');
+    if (!caseId || !targetAgentId || !assignReason.trim()) return;
+    setActionError('');
+    setActionNotice('');
+    assignKey.current ??= crypto.randomUUID();
+    try {
+      await assignCase({
+        caseId,
+        agent_id: targetAgentId,
+        reason: assignReason.trim(),
+        idempotency_key: assignKey.current,
+      }).unwrap();
+      assignKey.current = null;
+      clearAssignReason();
+      setTargetAgentId('');
+      setActionNotice('کارشناس مسئول تغییر کرد.');
+    } catch (caught) {
+      setActionError(getApiErrorMessage(caught));
+    }
   }
+
+  async function handleReply(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!caseId || !replyDraft.trim() || !canWrite) return;
+    setReplyError('');
+    try {
+      await sendReply({
+        caseId,
+        content: replyDraft.trim(),
+        client_message_id: crypto.randomUUID(),
+      }).unwrap();
+      clearReplyDraft();
+    } catch (caught) {
+      setReplyError(getApiErrorMessage(caught));
+    }
+  }
+
+  async function handleNote(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!caseId || !noteDraft.trim() || !canWrite) return;
+    setNoteError('');
+    try {
+      await createNote({
+        caseId,
+        content: noteDraft.trim(),
+        client_message_id: crypto.randomUUID(),
+      }).unwrap();
+      clearNoteDraft();
+    } catch (caught) {
+      setNoteError(getApiErrorMessage(caught));
+    }
+  }
+
+  const replySubmitting = sendReplyState.isLoading;
+  const noteSubmitting = createNoteState.isLoading;
 
   return (
     <section className="space-y-4" data-testid="agent-case-page">
@@ -135,16 +323,53 @@ export function SupportCasePage() {
       <PageHeader
         eyebrow="پرونده پشتیبانی"
         title={caseItem.title}
-        description={`کد پیگیری ${caseItem.tracking_code} · مسافر ${caseItem.passenger_name}`}
-        actions={<Badge tone={status.tone}>{status.label}</Badge>}
+        description={`کد پیگیری ${caseItem.tracking_code} · مسافر ${caseItem.passenger.username}`}
+        actions={
+          <>
+            <Badge tone={status.tone}>{status.label}</Badge>
+            {isClaimable && (
+              <Button
+                onClick={() => void handleClaim()}
+                disabled={claimState.isLoading}
+              >
+                {claimState.isLoading && (
+                  <LoaderCircle
+                    className="animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                )}
+                ارجاع به من
+              </Button>
+            )}
+          </>
+        }
       />
-      <div
-        role="note"
-        className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm leading-6 text-sky-900"
-      >
-        این صفحه نمونهٔ نمایشی است. پاسخ‌ها و یادداشت‌ها موقت هستند و به سامانه
-        ارسال نمی‌شوند.
-      </div>
+
+      {actionNotice && (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          {actionNotice}
+        </p>
+      )}
+      {actionError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          {actionError}
+        </p>
+      )}
+      {!isAssignedToMe && caseItem.status !== 'closed' && (
+        <div
+          role="note"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900"
+        >
+          فقط کارشناس مسئول می‌تواند پاسخ دهد یا رزرو و تحویل را ثبت کند.
+          پیش‌نویس‌های شما برای این حساب و پرونده حفظ می‌شوند.
+        </div>
+      )}
 
       <div
         data-testid="case-workspace-grid"
@@ -181,42 +406,81 @@ export function SupportCasePage() {
                 <UserRound size={14} aria-hidden="true" />
                 <dt>مسافر:</dt>
                 <dd className="font-medium text-ink">
-                  {caseItem.passenger_name}
+                  {caseItem.passenger.username}
                 </dd>
               </div>
             </dl>
           </header>
 
-          <ol
-            aria-label="پیام‌های قابل مشاهده برای مسافر"
-            data-testid="public-message-list"
-            className="min-h-72 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-5 xl:min-h-0"
-          >
-            {messages.length === 0 ? (
-              <li className="grid min-h-60 place-items-center text-center text-sm text-muted">
-                هنوز پیامی ثبت نشده است.
-              </li>
-            ) : (
-              messages.map((message) => (
-                <li
-                  key={message.id}
-                  className="max-w-[90%] rounded-2xl border border-line bg-page/70 px-4 py-3 sm:max-w-[80%]"
-                >
-                  <div className="flex items-center gap-2 text-xs text-muted">
-                    <UserRound size={14} aria-hidden="true" />
-                    <span>{message.sender}</span>
-                    <time className="mr-auto">{message.time}</time>
-                  </div>
-                  <p className="mt-2 text-sm leading-6 text-ink">
-                    {message.content}
-                  </p>
+          {messagesQuery.isError && !messages.length ? (
+            <div className="flex-1 p-4">
+              <ErrorState
+                title="دریافت پیام‌ها ناموفق بود"
+                message={getApiErrorMessage(messagesQuery.error)}
+                onRetry={() => void messagesQuery.refetch()}
+                isRetrying={messagesQuery.isFetching}
+              />
+            </div>
+          ) : (
+            <ol
+              aria-label="پیام‌های قابل مشاهده برای مسافر"
+              data-testid="public-message-list"
+              className="min-h-72 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-5 xl:min-h-0"
+            >
+              {messagesQuery.isLoading && !messages.length ? (
+                <li className="grid min-h-60 place-items-center text-center text-sm text-muted">
+                  در حال دریافت پیام‌ها…
                 </li>
-              ))
-            )}
-          </ol>
+              ) : messages.length === 0 ? (
+                <li className="grid min-h-60 place-items-center text-center text-sm text-muted">
+                  هنوز پیامی ثبت نشده است.
+                </li>
+              ) : (
+                messages.map((message) => (
+                  <li
+                    key={message.id}
+                    className="max-w-[90%] rounded-2xl border border-line bg-page/70 px-4 py-3 sm:max-w-[80%]"
+                  >
+                    <div className="flex items-center gap-2 text-xs text-muted">
+                      {message.role === 'assistant' ? (
+                        <Headset size={14} aria-hidden="true" />
+                      ) : (
+                        <UserRound size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {message.role === 'passenger'
+                          ? caseItem.passenger.username
+                          : (roleLabels[message.role] ?? message.role)}
+                      </span>
+                      <time className="mr-auto">
+                        {formatTime(message.created_at)}
+                      </time>
+                    </div>
+                    <div className="mt-2 text-sm leading-6 text-ink [overflow-wrap:anywhere]">
+                      <Markdown skipHtml disallowedElements={['img']}>
+                        {message.content}
+                      </Markdown>
+                    </div>
+                    {['failed', 'cancelled'].includes(
+                      message.stream_status,
+                    ) && (
+                      <p className="mt-2 text-[11px] text-amber-800">
+                        پاسخ دستیار ناتمام ماند.
+                      </p>
+                    )}
+                    {message.stream_status === 'streaming' && (
+                      <p className="mt-2 text-[11px] text-muted">
+                        در حال پاسخ…
+                      </p>
+                    )}
+                  </li>
+                ))
+              )}
+            </ol>
+          )}
 
           <form
-            onSubmit={submitReply}
+            onSubmit={handleReply}
             className="shrink-0 border-t border-line bg-surface p-3 sm:p-4"
           >
             <div className="flex items-end gap-2">
@@ -225,17 +489,42 @@ export function SupportCasePage() {
               </label>
               <textarea
                 id="agent-reply"
-                value={reply}
-                onChange={(event) => setReply(event.target.value)}
-                placeholder="پاسخ خود را بنویسید…"
+                value={replyDraft}
+                disabled={!canWrite || replySubmitting}
+                onChange={(event) => setReplyDraft(event.target.value)}
+                placeholder={
+                  canWrite
+                    ? 'پاسخ خود را بنویسید…'
+                    : 'فقط کارشناس مسئول می‌تواند پاسخ بدهد…'
+                }
                 rows={2}
-                className="min-h-12 min-w-0 flex-1 resize-y rounded-xl border border-line bg-page/50 px-3 py-2 text-sm leading-6 outline-none focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/10"
+                className="min-h-12 min-w-0 flex-1 resize-y rounded-xl border border-line bg-page/50 px-3 py-2 text-sm leading-6 outline-none focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/10 disabled:opacity-70"
               />
-              <Button type="submit" disabled={!reply.trim()}>
-                <Send size={16} aria-hidden="true" />
+              <Button
+                type="submit"
+                disabled={!canWrite || replySubmitting || !replyDraft.trim()}
+              >
+                {replySubmitting ? (
+                  <LoaderCircle
+                    className="animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Send size={16} aria-hidden="true" />
+                )}
                 <span className="mr-2">ارسال پاسخ</span>
               </Button>
             </div>
+            {replyError && (
+              <p role="alert" className="mt-2 text-xs text-red-600">
+                {replyError}
+              </p>
+            )}
+            {!canWrite && replyDraft && (
+              <p className="mt-2 text-[11px] text-muted">
+                پیش‌نویس شما حفظ شده است؛ ارسال برای کارشناس مسئول فعال است.
+              </p>
+            )}
           </form>
         </Card>
 
@@ -262,14 +551,129 @@ export function SupportCasePage() {
                   </bdi>
                 </dd>
               </div>
+              <div>
+                <dt className="text-xs text-muted">مسافر</dt>
+                <dd className="mt-1">{caseItem.passenger.username}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">آخرین به‌روزرسانی</dt>
+                <dd className="mt-1 text-xs text-muted">
+                  {formatDateTime(caseItem.updated_at)} · نسخه{' '}
+                  {caseItem.revision}
+                </dd>
+              </div>
             </dl>
+
+            {isAssignedToMe && caseItem.status !== 'closed' && (
+              <form
+                onSubmit={handleAssign}
+                className="mt-4 space-y-2 border-t border-line/70 pt-4"
+              >
+                <h3 className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <ArrowLeftRight size={14} aria-hidden="true" />
+                  ارجاع به کارشناس دیگر
+                </h3>
+                <label className="block text-xs text-muted">
+                  کارشناس مقصد
+                  <select
+                    aria-label="کارشناس مقصد"
+                    value={targetAgentId}
+                    disabled={assignState.isLoading}
+                    onChange={(event) => {
+                      setTargetAgentId(event.target.value);
+                      assignKey.current = null;
+                    }}
+                    className="mt-1 min-h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand"
+                  >
+                    <option value="">انتخاب کارشناس</option>
+                    {(agentsQuery.data ?? [])
+                      .filter((agent) => agent.id !== user?.id)
+                      .map((agent) => (
+                        <option key={agent.id} value={agent.id}>
+                          {agent.username}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="block text-xs text-muted">
+                  دلیل ارجاع
+                  <textarea
+                    aria-label="دلیل ارجاع مجدد"
+                    rows={2}
+                    value={assignReason}
+                    disabled={assignState.isLoading}
+                    onChange={(event) => {
+                      setAssignReason(event.target.value);
+                      assignKey.current = null;
+                    }}
+                    className="mt-1 w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand disabled:opacity-70"
+                  />
+                </label>
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={
+                    assignState.isLoading ||
+                    !targetAgentId ||
+                    !assignReason.trim()
+                  }
+                >
+                  ارجاع پرونده
+                </Button>
+              </form>
+            )}
+
+            <SupportSummaryPanel
+              caseId={caseId}
+              enabled={isAssignedToMe && caseItem.status === 'in_progress'}
+            />
+
+            {isAssignedToMe && historyQuery.data?.items.length ? (
+              <section
+                aria-label="تاریخچه پرونده"
+                className="mt-5 border-t border-line/70 pt-4"
+              >
+                <h3 className="text-sm font-bold text-ink">تاریخچه پرونده</h3>
+                <ul className="mt-2 space-y-2">
+                  {historyQuery.data.items.slice(0, 8).map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="rounded-xl border border-line bg-page/60 p-3 text-xs leading-5"
+                    >
+                      <p className="font-semibold text-ink">
+                        {displayEventType(entry.event_type)}
+                      </p>
+                      <p className="mt-1 text-muted">
+                        {entry.actor_username ?? 'سامانه'} ·{' '}
+                        {formatDateTime(entry.created_at)}
+                      </p>
+                      {entry.from_agent_username && entry.to_agent_username && (
+                        <p className="mt-1 text-muted" dir="ltr">
+                          {entry.from_agent_username} →{' '}
+                          {entry.to_agent_username}
+                        </p>
+                      )}
+                      {entry.reason && (
+                        <p className="mt-1 text-ink">{entry.reason}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
           </Card>
 
           <div
             data-testid="booking-handover-section"
             className="order-3 xl:order-none xl:shrink-0"
           >
-            <ReservationPanel caseId={caseItem.id} />
+            <ReservationPanel
+              caseId={caseId}
+              detail={caseItem}
+              matches={matchesQuery.data}
+              matchesLoading={matchesQuery.isLoading}
+              canAct={canWrite}
+            />
           </div>
 
           <div
@@ -278,9 +682,12 @@ export function SupportCasePage() {
           >
             <AgentInternalNotesPanel
               notes={notes}
-              draft={note}
-              onDraftChange={setNote}
-              onSubmit={submitNote}
+              draft={noteDraft}
+              onDraftChange={setNoteDraft}
+              onSubmit={handleNote}
+              disabled={!canWrite}
+              submitting={noteSubmitting}
+              error={noteError}
             />
           </div>
         </aside>
