@@ -15,6 +15,20 @@ function getRedirectPath(state: unknown, role?: UserRole): string {
       !from.startsWith('//') &&
       from !== '/login'
     ) {
+      const pathname = from.split(/[?#]/)[0];
+      if (
+        role === 'agent' &&
+        (pathname === '/cases' || pathname.startsWith('/cases/'))
+      ) {
+        const suffix = from.slice('/cases'.length);
+        return suffix ? `/agent/cases${suffix}` : '/agent';
+      }
+      if (
+        role === 'passenger' &&
+        (pathname === '/agent' || pathname.startsWith('/agent/'))
+      ) {
+        return '/trips';
+      }
       return from;
     }
   }
@@ -55,7 +69,7 @@ export function LoginPage() {
               سامانه پیگیری اشیای جاگذاشته‌شده
             </p>
           </div>
-          <LoginForm redirectTo={redirectTo} />
+          <LoginForm />
         </section>
 
         <aside

@@ -8,6 +8,8 @@ from sqlalchemy.orm import aliased
 
 from app.core.exceptions import AppException
 from app.models import Case, CaseHistory, FoundItem, Message, Reservation, User
+from app.modules.chat.schemas import PublicMessage
+from app.modules.events.service import record_event
 from app.modules.reservations.schemas import (
     CaseHistoryItem,
     CaseHistoryResponse,
@@ -378,16 +380,16 @@ async def handover(
         item.status = "delivered"
         case.status = "closed"
         case.revision += 1
-        session.add(
-            Message(
-                case_id=case.id,
-                sender_id=agent_id,
-                role="agent",
-                visibility="public",
-                content="وسیلهٔ جامانده برای شما تحویل شد.",
-                stream_status="completed",
-            )
+        confirmation = Message(
+            case_id=case.id,
+            sender_id=agent_id,
+            role="agent",
+            visibility="public",
+            content="وسیلهٔ جامانده برای شما تحویل شد.",
+            stream_status="completed",
+            created_at=datetime.now(timezone.utc),
         )
+        session.add(confirmation)
         session.add(
             CaseHistory(
                 case_id=case.id,
@@ -398,6 +400,23 @@ async def handover(
             )
         )
         await session.flush()
+        await session.refresh(confirmation)
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
+        )
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="message.created",
+            payload={
+                "message": PublicMessage.model_validate(confirmation).model_dump(
+                    mode="json"
+                )
+            },
+        )
         response = HandoverResponse(
             reservation=_response(reservation, case.revision),
             case=CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision),
@@ -416,13 +435,16 @@ async def handover(
 async def history(
     session: AsyncSession,
     case_id: UUID,
-    agent_id: UUID,
+    reader_id: UUID,
     page: int,
     page_size: int,
+    *,
+    is_admin: bool = False,
 ) -> CaseHistoryResponse:
-    case = await session.scalar(
-        select(Case.id).where(Case.id == case_id, Case.assigned_agent_id == agent_id)
-    )
+    case_query = select(Case.id).where(Case.id == case_id)
+    if not is_admin:
+        case_query = case_query.where(Case.assigned_agent_id == reader_id)
+    case = await session.scalar(case_query)
     if case is None:
         raise AppException(404, "CASE_NOT_FOUND", "Case not found")
     total = await session.scalar(
@@ -537,6 +559,12 @@ async def close_case_without_handover(
             )
         )
         await session.flush()
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
+        )
         response = CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision)
         await _commit(session)
         return response

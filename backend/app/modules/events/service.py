@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.database.session import SessionLocal
 from app.models.case import Case
 from app.models.realtime_event import RealtimeEvent
+from app.modules.cases.access import agent_case_visibility_filter
 
 EVENT_TYPES = frozenset(
     {"message.created", "case.assignment_changed", "case.status_changed"}
@@ -123,8 +124,9 @@ async def fetch_published_events(
             Case.passenger_id == viewer.user_id,
             RealtimeEvent.visibility == "public",
         )
-    elif viewer.role not in ("agent", "admin"):
-        # Agents and admins cover the support queues; all other roles are denied.
+    elif viewer.role == "agent":
+        query = query.where(agent_case_visibility_filter(viewer.user_id))
+    elif viewer.role != "admin":
         return []
     return list(
         await session.scalars(query.order_by(RealtimeEvent.sequence).limit(limit))

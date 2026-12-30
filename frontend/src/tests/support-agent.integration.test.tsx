@@ -12,6 +12,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createAppStore } from '../app/store';
 import { AuthProvider } from '../features/auth';
 import type { AuthUser } from '../features/auth';
+import { agentCaseFixtures } from '../features/cases/agentFixtures';
+import type { AgentCaseFixture } from '../features/cases/agentFixtures';
+import type { CaseMessage, InternalNote } from '../features/chat';
 import { appRoutes } from '../routes/AppRoutes';
 
 const agent: AuthUser = {
@@ -32,17 +35,228 @@ const admin: AuthUser = {
   role: 'admin',
 };
 
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+async function readJsonBody(input: RequestInfo | URL, init?: RequestInit) {
+  if (typeof init?.body === 'string') {
+    return JSON.parse(init.body) as Record<string, unknown>;
+  }
+  if (input instanceof Request) {
+    return JSON.parse(await input.clone().text()) as Record<string, unknown>;
+  }
+  return {};
+}
+
+function apiCase(fixture: AgentCaseFixture, includeTrip = false) {
+  const summary = {
+    id: fixture.id,
+    tracking_code: fixture.tracking_code,
+    trip_id: `trip-${fixture.id}`,
+    title: fixture.title,
+    item_type: fixture.item_type,
+    description: fixture.description,
+    status: fixture.status,
+    assigned_operator: fixture.assigned_operator,
+    revision: 1,
+    created_at: fixture.updated_at,
+    updated_at: fixture.updated_at,
+    passenger: {
+      id: `passenger-${fixture.id}`,
+      username: fixture.passenger_name,
+    },
+  };
+  if (!includeTrip) return summary;
+  return {
+    ...summary,
+    trip: {
+      id: `trip-${fixture.id}`,
+      vehicle: { id: 'vehicle-1', model: 'Volvo', plate_number: 'TEST-11' },
+      driver_name: 'Driver',
+      started_at: fixture.updated_at,
+      ended_at: null,
+    },
+  };
+}
+
+function publicFixtureMessages(): Record<string, CaseMessage[]> {
+  return {
+    'agent-case-104': [
+      {
+        id: 'public-104-1',
+        role: 'passenger',
+        content:
+          'کوله‌پشتی مشکی‌ام را نزدیک صندلی ۱۲ جا گذاشتم. یک دفترچه سبز داخل آن است.',
+        stream_status: 'completed',
+        created_at: '2026-12-29T08:05:00Z',
+        client_message_id: null,
+        can_retry: false,
+      },
+      {
+        id: 'public-104-2',
+        role: 'agent',
+        content:
+          'ممنون از توضیحتان. گزارش را بررسی می‌کنیم و همین‌جا به شما اطلاع می‌دهیم.',
+        stream_status: 'completed',
+        created_at: '2026-12-29T08:12:00Z',
+        client_message_id: null,
+        can_retry: false,
+      },
+    ],
+    'agent-case-101': [
+      {
+        id: 'public-101-1',
+        role: 'passenger',
+        content: 'بعد از پیاده‌شدن از خودرو متوجه شدم کوله‌پشتی‌ام نیست.',
+        stream_status: 'completed',
+        created_at: '2026-12-29T08:42:00Z',
+        client_message_id: null,
+        can_retry: false,
+      },
+    ],
+  };
+}
+
+function internalNoteFixtures(): Record<string, InternalNote[]> {
+  return {
+    'agent-case-104': [
+      {
+        id: 'note-104-1',
+        author_id: 'agent-demo-1',
+        author_username: 'کارشناس نمایشی',
+        content:
+          'پیش از پاسخ، گزارش راننده را برای نشانهٔ دفترچهٔ سبز بررسی کنید.',
+        created_at: '2026-12-29T08:20:00Z',
+        client_message_id: null,
+      },
+    ],
+  };
+}
+
 function installSession(user: AuthUser) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(user), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
+  const cases = agentCaseFixtures.map((fixture) => ({
+    ...fixture,
+    assigned_operator: fixture.assigned_operator
+      ? { ...fixture.assigned_operator }
+      : null,
+  }));
+  const messagesByCase = publicFixtureMessages();
+  const notesByCase = internalNoteFixtures();
+  let sequence = 1;
+
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase();
+
+      if (path === '/api/v1/auth/me' && method === 'GET') {
+        return jsonResponse(user);
+      }
+      if (path === '/api/v1/trips' && method === 'GET') {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
+      if (path === '/api/v1/cases' && method === 'GET') {
+        const queue = parsed.searchParams.get('queue');
+        const visible = queue
+          ? cases.filter((fixture) => fixture.queue === queue)
+          : cases;
+        return jsonResponse({
+          items: visible.map((fixture) => apiCase(fixture)),
+          total: visible.length,
+          page: 1,
+          page_size: 100,
+        });
+      }
+
+      const casePath = path.match(/^\/api\/v1\/cases\/([^/]+)(\/.*)?$/);
+      if (casePath) {
+        const caseId = decodeURIComponent(casePath[1]);
+        const suffix = casePath[2] ?? '';
+        const fixture = cases.find((item) => item.id === caseId);
+        if (!fixture) {
+          return jsonResponse(
+            { error: { code: 'CASE_NOT_FOUND', message: 'Case not found' } },
+            404,
+          );
+        }
+        if (suffix === '' && method === 'GET') {
+          return jsonResponse(apiCase(fixture, true));
+        }
+        if (suffix === '/messages' && method === 'GET') {
+          const items = [...(messagesByCase[caseId] ?? [])].sort(
+            (left, right) =>
+              new Date(right.created_at).getTime() -
+              new Date(left.created_at).getTime(),
+          );
+          return jsonResponse({
+            items,
+            total: items.length,
+            page: 1,
+            page_size: 100,
+          });
+        }
+        if (suffix === '/messages' && method === 'POST') {
+          const body = await readJsonBody(input, init);
+          const message: CaseMessage = {
+            id: `reply-${sequence++}`,
+            role: 'agent',
+            content: String(body.content ?? ''),
+            stream_status: 'completed',
+            created_at: new Date().toISOString(),
+            client_message_id: String(body.client_message_id ?? ''),
+            can_retry: false,
+          };
+          (messagesByCase[caseId] ??= []).push(message);
+          return jsonResponse(message);
+        }
+        if (suffix === '/internal-notes' && method === 'GET') {
+          const items = notesByCase[caseId] ?? [];
+          return jsonResponse({
+            items,
+            total: items.length,
+            page: 1,
+            page_size: 100,
+          });
+        }
+        if (suffix === '/internal-notes' && method === 'POST') {
+          const body = await readJsonBody(input, init);
+          const note: InternalNote = {
+            id: `note-${sequence++}`,
+            author_id: user.id,
+            author_username: user.username,
+            content: String(body.content ?? ''),
+            created_at: new Date().toISOString(),
+            client_message_id: String(body.client_message_id ?? ''),
+          };
+          (notesByCase[caseId] ??= []).push(note);
+          return jsonResponse(note);
+        }
+        if (suffix === '/claim' && method === 'POST') {
+          fixture.assigned_operator = {
+            id: user.id,
+            username: user.username,
+          };
+          fixture.status = 'in_progress';
+          fixture.queue = 'assigned';
+          return jsonResponse(apiCase(fixture));
+        }
+      }
+
+      return jsonResponse(
+        { error: { code: 'NOT_FOUND', message: 'Not found' } },
+        404,
+      );
+    },
   );
+  vi.stubGlobal('fetch', fetchMock);
 }
 
 function renderApp(initialPath: string, user: AuthUser) {
@@ -70,6 +284,7 @@ describe('support agent route infrastructure', () => {
     expect(
       screen.getByRole('navigation', { name: 'ناوبری کارشناس' }),
     ).not.toBeNull();
+    await screen.findByRole('link', { name: 'باز کردن پرونده RY-842615' });
     expect(
       screen.getByRole('list', { name: 'در انتظار کارشناس list' }),
     ).not.toBeNull();
@@ -321,6 +536,23 @@ describe('support agent route infrastructure', () => {
 
     expect(await screen.findByTestId('agent-dashboard')).not.toBeNull();
     expect(router.state.location.pathname).toBe('/agent');
+  });
+
+  it('redirects an agent from passenger case URLs to the agent case page', async () => {
+    const router = renderApp('/cases/agent-case-104', agent);
+
+    expect(await screen.findByTestId('agent-case-page')).not.toBeNull();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/agent/cases/agent-case-104'),
+    );
+    expect(screen.queryByText('دسترسی غیرمجاز')).toBeNull();
+  });
+
+  it('redirects an agent from the passenger cases list to the dashboard', async () => {
+    const router = renderApp('/cases', agent);
+
+    expect(await screen.findByTestId('agent-dashboard')).not.toBeNull();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/agent'));
   });
 
   it('shows an agent-only support link in the passenger shell', async () => {

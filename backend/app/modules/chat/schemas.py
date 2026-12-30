@@ -1,10 +1,10 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
-class ChatStreamRequest(BaseModel):
+class MessageCreateRequest(BaseModel):
     content: str
     client_message_id: UUID
 
@@ -14,6 +14,10 @@ class ChatStreamRequest(BaseModel):
         if not value.strip():
             raise ValueError("Message cannot be blank")
         return value
+
+
+class ChatStreamRequest(MessageCreateRequest):
+    pass
 
 
 class MessageReference(BaseModel):
@@ -37,3 +41,19 @@ class PublicMessage(BaseModel, from_attributes=True):
     stream_status: str
     created_at: datetime
     client_message_id: str | None
+
+
+class InternalNoteResponse(BaseModel):
+    id: UUID
+    author_id: UUID
+    author_username: str
+    content: str
+    created_at: datetime
+    client_message_id: str | None
+
+
+class InternalNoteListResponse(BaseModel):
+    items: list[InternalNoteResponse]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)

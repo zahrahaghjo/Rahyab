@@ -1,7 +1,6 @@
 import { AlertCircle, LogIn } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
 
 import { Button } from '../../components/common/Button';
 import { useAuth } from './useAuth';
@@ -48,8 +47,7 @@ function getLoginErrorMessage(error: unknown): string {
   return 'ورود انجام نشد. دوباره تلاش کنید.';
 }
 
-export function LoginForm({ redirectTo }: { redirectTo: string }) {
-  const navigate = useNavigate();
+export function LoginForm() {
   const { login, isLoggingIn } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -83,7 +81,6 @@ export function LoginForm({ redirectTo }: { redirectTo: string }) {
 
     try {
       await login({ username: trimmedUsername, password });
-      navigate(redirectTo, { replace: true });
     } catch (error) {
       setServerError(getLoginErrorMessage(error));
     }

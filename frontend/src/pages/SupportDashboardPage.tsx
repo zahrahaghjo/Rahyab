@@ -1,39 +1,101 @@
 import { useMemo, useState } from 'react';
 import { Filter, Search } from 'lucide-react';
 
+import { useGetCasesQuery } from '../api/casesApi';
 import { Card } from '../components/common/Card';
+import { ErrorState } from '../components/common/ErrorState';
+import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
 import { AgentCaseQueue } from '../features/cases/components/AgentCaseQueue';
 import {
-  agentCaseFixtures,
   agentItemTypeLabels,
   agentQueueLabels,
 } from '../features/cases/agentFixtures';
-import type { AgentQueue } from '../features/cases/agentFixtures';
-import type { ItemType } from '../features/cases/types';
+import type { AgentCaseFixture, AgentQueue } from '../features/cases/agentFixtures';
+import type { CaseSummary, ItemType } from '../features/cases/types';
 
 const queueOrder: AgentQueue[] = ['waiting', 'assigned', 'closed'];
 
 const queueDescriptions: Record<AgentQueue, string> = {
   waiting: 'پرونده‌هایی که هنوز به کارشناس ارجاع نشده‌اند.',
-  assigned: 'پرونده‌هایی که در این نمونه به شما ارجاع شده‌اند.',
+  assigned: 'پرونده‌هایی که به شما ارجاع شده‌اند.',
   closed: 'پرونده‌هایی که رسیدگی به آن‌ها پایان یافته است.',
 };
+
+function toAgentCase(item: CaseSummary, queue: AgentQueue): AgentCaseFixture {
+  return {
+    id: item.id,
+    tracking_code: item.tracking_code,
+    title: item.title,
+    item_type: item.item_type,
+    description: item.description,
+    status: item.status,
+    queue,
+    passenger_name: item.passenger?.username ?? 'مسافر',
+    assigned_operator: item.assigned_operator,
+    latest_public_message: item.description,
+    updated_at: item.updated_at,
+  };
+}
 
 export function SupportDashboardPage() {
   const [trackingSearch, setTrackingSearch] = useState('');
   const [itemType, setItemType] = useState<ItemType | 'all'>('all');
 
+  const waiting = useGetCasesQuery({ queue: 'waiting', page: 1, page_size: 100 });
+  const assigned = useGetCasesQuery({ queue: 'assigned', page: 1, page_size: 100 });
+  const closed = useGetCasesQuery({ queue: 'closed', page: 1, page_size: 100 });
+
+  const queueCases = useMemo<Record<AgentQueue, AgentCaseFixture[]>>(() => {
+    const byId = new Map<string, CaseSummary>();
+    for (const page of [waiting.data, assigned.data, closed.data]) {
+      for (const item of page?.items ?? []) {
+        const existing = byId.get(item.id);
+        if (!existing || item.revision >= existing.revision) {
+          byId.set(item.id, item);
+        }
+      }
+    }
+    const grouped: Record<AgentQueue, AgentCaseFixture[]> = {
+      waiting: [],
+      assigned: [],
+      closed: [],
+    };
+    for (const item of byId.values()) {
+      const queue: AgentQueue =
+        item.status === 'closed'
+          ? 'closed'
+          : item.status === 'in_progress'
+            ? 'assigned'
+            : 'waiting';
+      grouped[queue].push(toAgentCase(item, queue));
+    }
+    return grouped;
+  }, [waiting.data, assigned.data, closed.data]);
+
   const visibleCases = useMemo(() => {
     const normalizedSearch = trackingSearch.trim().toLocaleUpperCase();
-    return agentCaseFixtures.filter((caseItem) => {
-      const matchesTrackingCode = caseItem.tracking_code
-        .toLocaleUpperCase()
-        .includes(normalizedSearch);
-      const matchesItemType = itemType === 'all' || caseItem.item_type === itemType;
-      return matchesTrackingCode && matchesItemType;
-    });
-  }, [trackingSearch, itemType]);
+    return [...queueCases.waiting, ...queueCases.assigned, ...queueCases.closed].filter(
+      (caseItem) => {
+        const matchesTrackingCode = caseItem.tracking_code
+          .toLocaleUpperCase()
+          .includes(normalizedSearch);
+        const matchesItemType =
+          itemType === 'all' || caseItem.item_type === itemType;
+        return matchesTrackingCode && matchesItemType;
+      },
+    );
+  }, [queueCases, trackingSearch, itemType]);
+
+  const isLoading = waiting.isLoading || assigned.isLoading || closed.isLoading;
+  const isError = waiting.isError || assigned.isError || closed.isError;
+  const isFetching = waiting.isFetching || assigned.isFetching || closed.isFetching;
+
+  function retryAll() {
+    void waiting.refetch();
+    void assigned.refetch();
+    void closed.refetch();
+  }
 
   return (
     <section className="space-y-6" data-testid="agent-dashboard">
@@ -42,13 +104,6 @@ export function SupportDashboardPage() {
         title="پیشخوان کارشناس"
         description="پرونده‌های مسافران را در صف‌های انتظار، ارجاع‌شده و بسته‌شده بررسی کنید."
       />
-
-      <div
-        role="note"
-        className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm leading-6 text-sky-900"
-      >
-        اطلاعات این بخش نمونه و صرفاً برای نمایش رابط کاربری است؛ داده‌ها زنده نیستند و تغییرها ذخیره نمی‌شوند.
-      </div>
 
       <Card className="p-4 sm:p-5">
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink">
@@ -95,17 +150,32 @@ export function SupportDashboardPage() {
         </div>
       </Card>
 
-      <div className="grid items-start gap-5 xl:grid-cols-3">
-        {queueOrder.map((queue) => (
-          <AgentCaseQueue
-            key={queue}
-            queue={queue}
-            title={agentQueueLabels[queue]}
-            description={queueDescriptions[queue]}
-            cases={visibleCases.filter((caseItem) => caseItem.queue === queue)}
+      {isLoading ? (
+        <Card className="p-4">
+          <LoadingState label="در حال بارگذاری پرونده‌ها..." />
+        </Card>
+      ) : isError ? (
+        <Card className="p-4">
+          <ErrorState
+            title="بارگذاری پرونده‌ها ناموفق بود"
+            message="دریافت صف‌های پشتیبانی با خطا مواجه شد."
+            onRetry={retryAll}
+            isRetrying={isFetching}
           />
-        ))}
-      </div>
+        </Card>
+      ) : (
+        <div className="grid items-start gap-5 xl:grid-cols-3">
+          {queueOrder.map((queue) => (
+            <AgentCaseQueue
+              key={queue}
+              queue={queue}
+              title={agentQueueLabels[queue]}
+              description={queueDescriptions[queue]}
+              cases={visibleCases.filter((caseItem) => caseItem.queue === queue)}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

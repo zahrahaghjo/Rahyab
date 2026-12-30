@@ -5,13 +5,14 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 from sqlalchemy.pool import StaticPool
 
 from app.database.base import Base
+from app.main import app
 from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
 from app.modules.auth.security import hash_password
 
@@ -129,6 +130,78 @@ async def test_only_one_concurrent_reservation_wins(
         item = await session.get(FoundItem, item_id)
         assert len(active) == 1
         assert item.status == "reserved"
+
+
+async def test_only_one_concurrent_agent_claim_wins(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    if session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Concurrent case locking requires PostgreSQL")
+
+    async with session_factory.begin() as session:
+        second_agent = User(
+            username="agent-claim-race",
+            password_hash=hash_password("agent-claim-password"),
+            role="agent",
+        )
+        case = Case(
+            passenger_id=accounts_and_trips["passenger_a_id"],
+            trip_id=accounts_and_trips["passenger_a_shared_trip_id"],
+            item_type="bag",
+            description="Concurrent claim case",
+            status="ai_handling",
+        )
+        session.add_all([second_agent, case])
+        await session.flush()
+        case_id = case.id
+
+    first_client = AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    second_client = AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    try:
+        await login_as(client, "agent-a", "agent-a-password")
+        await login_as(first_client, "agent-a", "agent-a-password")
+        await login_as(second_client, "agent-claim-race", "agent-claim-password")
+        first, second = await asyncio.gather(
+            first_client.post(
+                f"/api/v1/cases/{case_id}/claim",
+                json={"idempotency_key": str(uuid4())},
+            ),
+            second_client.post(
+                f"/api/v1/cases/{case_id}/claim",
+                json={"idempotency_key": str(uuid4())},
+            ),
+        )
+    finally:
+        await first_client.aclose()
+        await second_client.aclose()
+
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
+    async with session_factory() as session:
+        saved = await session.get(Case, case_id)
+        events = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "case_claimed",
+                )
+            )
+        )
+        assert saved is not None
+        assert saved.assigned_agent_id in {
+            accounts_and_trips["agent_id"],
+            second_agent.id,
+        }
+        assert len(events) == 1
 
 
 async def test_reservation_replay_does_not_create_a_second_record(

@@ -215,6 +215,60 @@ async def test_stream_filters_events_by_role_and_case(stream_factory):
     assert frames_agent[1]["data"]["message"]["visibility"] == "internal"
 
 
+async def test_agent_stream_uses_shared_case_visibility_rule(stream_factory):
+    factory, accounts = stream_factory
+    async with factory.begin() as session:
+        other_agent = User(username="other-agent", password_hash="x", role="agent")
+        session.add(other_agent)
+        await session.flush()
+        other_agent_id = other_agent.id
+        records = []
+        for passenger_key, trip_key, agent_id, status in (
+            ("passenger_a_id", "passenger_a_shared_trip_id", accounts["agent_id"], "in_progress"),
+            ("passenger_a_id", "passenger_a_shared_trip_id", other_agent_id, "in_progress"),
+            ("passenger_b_id", "passenger_b_shared_trip_id", None, "waiting_agent"),
+        ):
+            case = Case(
+                passenger_id=accounts[passenger_key],
+                trip_id=accounts[trip_key],
+                item_type="bag",
+                description="Visibility case",
+                assigned_agent_id=agent_id,
+                status=status,
+            )
+            session.add(case)
+            records.append(case)
+        await session.flush()
+        own_case_id, other_case_id, waiting_case_id = [case.id for case in records]
+
+    for case_id in (own_case_id, other_case_id, waiting_case_id):
+        await add_event(factory, case_id)
+    assert await publish(factory) == 3
+
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    agent_frames = await collect(
+        stream_events(
+            EventViewer(accounts["agent_id"], "agent"), 0, expires, factory, poll_interval=0.01
+        ),
+        2,
+    )
+    assert {frame["data"]["case_id"] for frame in agent_frames} == {
+        str(own_case_id),
+        str(waiting_case_id),
+    }
+    admin_frames = await collect(
+        stream_events(
+            EventViewer(accounts["agent_id"], "admin"), 0, expires, factory, poll_interval=0.01
+        ),
+        3,
+    )
+    assert {frame["data"]["case_id"] for frame in admin_frames} == {
+        str(own_case_id),
+        str(other_case_id),
+        str(waiting_case_id),
+    }
+
+
 async def test_replay_after_cursor_and_live_delivery(stream_factory):
     factory, accounts = stream_factory
     case_a = await make_case(

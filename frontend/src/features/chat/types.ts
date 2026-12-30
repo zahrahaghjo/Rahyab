@@ -21,3 +21,19 @@ export interface MessageListResponse {
   page: number;
   page_size: number;
 }
+
+export interface InternalNote {
+  id: string;
+  author_id: string;
+  author_username: string;
+  content: string;
+  created_at: string;
+  client_message_id: string | null;
+}
+
+export interface InternalNoteListResponse {
+  items: InternalNote[];
+  total: number;
+  page: number;
+  page_size: number;
+}

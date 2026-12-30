@@ -24,6 +24,13 @@ async def login_endpoint(
 ) -> LoginResponse:
     validate_request_origin(request)
     access_token, login_response = await login(session, payload.username, payload.password)
+    response.delete_cookie(
+        key=settings.auth_cookie_name,
+        path="/",
+        secure=settings.auth_cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
     response.set_cookie(
         key=settings.auth_cookie_name,
         value=access_token,
@@ -39,13 +46,14 @@ async def login_endpoint(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout_endpoint(request: Request, response: Response) -> Response:
     validate_request_origin(request)
-    response.delete_cookie(
-        key=settings.auth_cookie_name,
-        path="/api/v1",
-        secure=settings.auth_cookie_secure,
-        httponly=True,
-        samesite="lax",
-    )
+    for path in ("/", "/api/v1"):
+        response.delete_cookie(
+            key=settings.auth_cookie_name,
+            path=path,
+            secure=settings.auth_cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

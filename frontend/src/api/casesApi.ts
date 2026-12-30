@@ -7,7 +7,12 @@ import type {
   CaseSummary,
   CreateCaseInput,
 } from '../features/cases/types';
-import type { MessageListResponse } from '../features/chat/types';
+import type {
+  CaseMessage,
+  InternalNote,
+  InternalNoteListResponse,
+  MessageListResponse,
+} from '../features/chat/types';
 
 function applyCaseRealtimeEvent(
   caseItem: CaseSummary,
@@ -28,12 +33,46 @@ function applyCaseRealtimeEvent(
 export interface CaseListParams {
   page?: number;
   page_size?: number;
+  queue?: 'waiting' | 'assigned' | 'closed';
+  tracking_code?: string;
+  item_type?: string;
 }
 
 export interface CaseMessagesParams {
   caseId: string;
   page?: number;
   page_size?: number;
+}
+
+export interface CaseNotesParams {
+  caseId: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface SendMessageInput {
+  caseId: string;
+  content: string;
+  client_message_id: string;
+}
+
+function mergePublicMessage(items: CaseMessage[], incoming: CaseMessage) {
+  const filtered = items.filter(
+    (item) =>
+      item.id !== incoming.id &&
+      !(
+        item.client_message_id &&
+        incoming.client_message_id &&
+        item.client_message_id === incoming.client_message_id
+      ),
+  );
+  filtered.push(incoming);
+  filtered.sort(
+    (left, right) =>
+      new Date(right.created_at).getTime() -
+        new Date(left.created_at).getTime() || right.id.localeCompare(left.id),
+  );
+  items.splice(0, items.length, ...filtered);
 }
 
 export const casesApi = baseApi.injectEndpoints({
@@ -111,6 +150,53 @@ export const casesApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [{ type: 'Case', id: 'LIST' }],
     }),
+    claimCase: builder.mutation<
+      CaseSummary,
+      { caseId: string; idempotency_key: string }
+    >({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${caseId}/claim`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Case', id: caseId },
+        { type: 'Case', id: 'LIST' },
+      ],
+    }),
+    assignCase: builder.mutation<
+      CaseSummary,
+      {
+        caseId: string;
+        agent_id: string;
+        idempotency_key: string;
+        reason?: string;
+      }
+    >({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${caseId}/assign`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Case', id: caseId },
+        { type: 'Case', id: 'LIST' },
+      ],
+    }),
+    closeCase: builder.mutation<
+      { case_id: string; status: string; revision: number },
+      { caseId: string; reason: string; idempotency_key: string }
+    >({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${caseId}/status`,
+        method: 'PATCH',
+        body: { status: 'closed', ...body },
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Case', id: caseId },
+        { type: 'Case', id: 'LIST' },
+      ],
+    }),
     getCaseMessages: builder.query<MessageListResponse, CaseMessagesParams>({
       query: ({ caseId, page = 1, page_size = 100 }) => ({
         url: `/cases/${caseId}/messages`,
@@ -126,6 +212,60 @@ export const casesApi = baseApi.injectEndpoints({
               { type: 'Message' as const, id: `CASE-${caseId}` },
             ]
           : [{ type: 'Message' as const, id: `CASE-${caseId}` }],
+      async onCacheEntryAdded(
+        { caseId },
+        { updateCachedData, cacheDataLoaded, cacheEntryRemoved },
+      ) {
+        await cacheDataLoaded;
+        const unsubscribe = realtimeConnection.subscribe((event) => {
+          if (
+            event.event_type !== 'message.created' ||
+            event.case_id !== caseId ||
+            event.message.visibility === 'internal'
+          ) {
+            return;
+          }
+          const publicMessage = { ...event.message };
+          delete publicMessage.visibility;
+          updateCachedData((draft) => {
+            mergePublicMessage(draft.items, publicMessage);
+          });
+        });
+        try {
+          await cacheEntryRemoved;
+        } finally {
+          unsubscribe();
+        }
+      },
+    }),
+    sendAgentMessage: builder.mutation<CaseMessage, SendMessageInput>({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${caseId}/messages`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Message', id: `CASE-${caseId}` },
+      ],
+    }),
+    getInternalNotes: builder.query<InternalNoteListResponse, CaseNotesParams>({
+      query: ({ caseId, page = 1, page_size = 100 }) => ({
+        url: `/cases/${caseId}/internal-notes`,
+        params: { page, page_size },
+      }),
+      providesTags: (_result, _error, { caseId }) => [
+        { type: 'Message', id: `NOTES-${caseId}` },
+      ],
+    }),
+    addInternalNote: builder.mutation<InternalNote, SendMessageInput>({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${caseId}/internal-notes`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Message', id: `NOTES-${caseId}` },
+      ],
     }),
   }),
 });
@@ -134,6 +274,12 @@ export const {
   useGetCasesQuery,
   useGetCaseByIdQuery,
   useCreateCaseMutation,
+  useClaimCaseMutation,
+  useAssignCaseMutation,
+  useCloseCaseMutation,
   useGetCaseMessagesQuery,
   useLazyGetCaseMessagesQuery,
+  useSendAgentMessageMutation,
+  useGetInternalNotesQuery,
+  useAddInternalNoteMutation,
 } = casesApi;
