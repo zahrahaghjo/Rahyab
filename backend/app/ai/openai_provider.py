@@ -80,6 +80,19 @@ def _choice(data: str | bytes, on_usage: UsageCallback | None) -> dict[str, Any]
     return choice
 
 
+def _validate_text(text: object) -> str:
+    # Escaped lone surrogates and NUL can survive JSON decoding but break SSE or PostgreSQL.
+    if not isinstance(text, str) or "\x00" in text:
+        raise AIInvalidResponseError()
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    else:
+        return text
+    raise AIInvalidResponseError()
+
+
 async def _events(response: httpx.Response) -> AsyncIterator[str]:
     """Collect upstream SSE data lines across arbitrary HTTP chunk boundaries."""
     parts = []
@@ -174,7 +187,7 @@ class OpenAIProvider:
                     raise AIInvalidResponseError()
                 message = choice.get("message")
                 text = message.get("content") if isinstance(message, dict) else None
-                if not isinstance(text, str) or not text.strip():
+                if not _validate_text(text).strip():
                     raise AIInvalidResponseError()
                 return text
         except _REQUEST_ERRORS as exc:
@@ -206,9 +219,7 @@ class OpenAIProvider:
                     text = delta.get("content")
                     if text is None or text == "":
                         continue
-                    if not isinstance(text, str):
-                        raise AIInvalidResponseError()
-                    has_text |= bool(text.strip())
+                    has_text |= bool(_validate_text(text).strip())
                     yield text
                 raise AIInvalidResponseError()
         except _REQUEST_ERRORS as exc:

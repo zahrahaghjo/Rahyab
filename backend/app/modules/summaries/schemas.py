@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from pydantic.json_schema import SkipJsonSchema
 
-from app.ai.schemas import SummaryResult
+from app.ai.schemas import NonBlankText, SummaryResult
 
 
 class GenerateRequest(BaseModel):
@@ -28,7 +28,18 @@ class MutationRequest(BaseModel):
     expected_version: ExpectedVersion
 
 
-PatchText = Annotated[str, Field(pattern=r"\S")] | SkipJsonSchema[None]
+class RegenerateRequest(MutationRequest):
+    regenerate: Literal[True]
+
+    @field_validator("regenerate", mode="before")
+    @classmethod
+    def explicit_intent(cls, value: object) -> bool:
+        if value is not True:
+            raise ValueError("Explicit regeneration required")
+        return True
+
+
+PatchText = NonBlankText | SkipJsonSchema[None]
 
 
 class SummaryPatch(MutationRequest):

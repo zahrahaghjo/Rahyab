@@ -21,7 +21,6 @@ from app.main import create_app
 from app.models import Case, CaseSummary, Message, Trip, User, Vehicle
 from app.modules.auth.security import create_access_token
 from app.modules.summaries import repository, service
-from app.modules.summaries.router import router
 
 pytestmark = pytest.mark.asyncio
 EDIT = {"item_specifications": "کیف سرمه‌ای با بند فلزی"}
@@ -94,7 +93,6 @@ async def api(session_factory, accounts_and_trips, monkeypatch):
             )
         )
     app = create_app()
-    app.include_router(router, prefix="/api/v1")
 
     async def override_session():
         async with session_factory() as session:

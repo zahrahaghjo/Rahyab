@@ -99,8 +99,8 @@ async def revalidate_generation(
 ) -> None:
     """Check the original snapshot in a fresh transaction held through the write.
 
-    None requires absence. A future revision must supply the original summary
-    and still use its ID, version and status in the conditional write.
+    The exclusive case lock serializes inserts against other generators and
+    blocks draft mutations, which hold a shared case lock through commit.
     """
     # SQLite ignores FOR UPDATE. Reserve its writer before the first final read.
     if session.get_bind().dialect.name == "sqlite":
@@ -111,20 +111,30 @@ async def revalidate_generation(
     if expected_summary is None:
         await repository.ensure_absent(session, case_id)
     else:
-        current = await _current_version(
-            session, case_id, expected_summary.version, expected_summary.id
-        )
+        current = await _current_version(session, case_id, expected_summary.version, None)
+        if current.id != expected_summary.id:
+            raise AppException(404, "SUMMARY_NOT_FOUND", "Summary not found")
         if current.status != expected_summary.status:
             raise repository.version_conflict()
     if await repository.source(session, case_id) != source:
         raise AppException(409, "SUMMARY_SOURCE_CHANGED", "Conversation changed")
 
 
-async def create_summary(session: AsyncSession, case_id: UUID, agent_id: UUID) -> SummaryResponse:
+async def create_summary(
+    session: AsyncSession, case_id: UUID, agent_id: UUID, *, expected_version: int | None = None
+) -> SummaryResponse:
+    """Append a draft only on first creation or explicit stale/rejected regeneration."""
+    previous = None
     try:
         async with _transaction(session):
             assignment_version = await _authorize(session, case_id, agent_id)
-            await repository.ensure_absent(session, case_id)
+            if expected_version is None:
+                await repository.ensure_absent(session, case_id)
+            else:
+                version = MutationRequest(expected_version=expected_version).expected_version
+                previous = await _current_version(session, case_id, version, None)
+                if not previous.is_stale and previous.status != "rejected":
+                    raise AppException(409, "SUMMARY_CURRENT", "Summary is still current")
             source = await repository.source(session, case_id)
             _, context = source
 
@@ -142,7 +152,7 @@ async def create_summary(session: AsyncSession, case_id: UUID, agent_id: UUID) -
                 agent_id,
                 assignment_version=assignment_version,
                 source=source,
-                expected_summary=None,
+                expected_summary=previous,
             )
             draft = CaseSummary(
                 case_id=case_id,
@@ -150,7 +160,7 @@ async def create_summary(session: AsyncSession, case_id: UUID, agent_id: UUID) -
                 source_message_count=len(context.messages),
                 content=repository.serialize(result),
                 suggested_question=result.suggested_question,
-                version=1,
+                version=previous.version + 1 if previous else 1,
                 status="draft",
             )
             session.add(draft)

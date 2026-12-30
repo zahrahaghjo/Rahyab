@@ -433,3 +433,61 @@ async def test_existing_target_guard_checks_original_snapshot(session_factory, c
             await validate(original)
         assert conflict.value.code == "SUMMARY_VERSION_CONFLICT"
         assert await service.get_summary(session, case.id, case.assigned_agent_id) == edited
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "new_message", "competing_generation"])
+async def test_regeneration_rechecks_before_append(session_factory, case, monkeypatch, outcome):
+    async with session_factory() as session:
+        await generate(session, case)
+        previous = await service.mutate_summary(
+            session,
+            case.id,
+            case.assigned_agent_id,
+            SummaryReview(expected_version=1, decision="rejected"),
+        )
+        complete = SummaryMockProvider.complete
+        calls = 0
+
+        async def regenerate(db):
+            return await service.create_summary(
+                db, case.id, case.assigned_agent_id, expected_version=2
+            )
+
+        async def delayed(self, messages):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                assert not session.in_transaction()
+                if outcome == "timeout":
+                    raise AITimeoutError()
+                async with session_factory() as other:
+                    if outcome == "new_message":
+                        async with other.begin():
+                            other.add(
+                                Message(
+                                    case_id=case.id,
+                                    sender_id=case.passenger_id,
+                                    role="passenger",
+                                    content="سگک بند شکسته بود.",
+                                )
+                            )
+                    else:
+                        winner = await regenerate(other)
+                        assert winner.version == 3
+            return await complete(self, messages)
+
+        monkeypatch.setattr(SummaryMockProvider, "complete", delayed)
+        with pytest.raises(AppException) as caught:
+            await regenerate(session)
+        assert (
+            caught.value.code
+            == {
+                "timeout": "AI_TIMEOUT",
+                "new_message": "SUMMARY_SOURCE_CHANGED",
+                "competing_generation": "SUMMARY_VERSION_CONFLICT",
+            }[outcome]
+        )
+        assert not session.in_transaction()
+        rows = (await session.scalars(select(CaseSummary).order_by(CaseSummary.version))).all()
+        assert repository.deserialize(rows[0]) == previous
+        assert len(rows) == (2 if outcome == "competing_generation" else 1)

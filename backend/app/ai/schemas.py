@@ -12,7 +12,7 @@ class _AIModel(BaseModel):
     )
 
 
-_Text = Annotated[str, Field(pattern=r"\S", repr=False)]
+NonBlankText = Annotated[str, Field(pattern=r"^[^\x00]*[^\s\x00][^\x00]*$")]
 
 
 class PublicMessage(_AIModel, revalidate_instances="always"):
@@ -20,7 +20,7 @@ class PublicMessage(_AIModel, revalidate_instances="always"):
 
     case_id: UUID
     role: Literal["passenger", "agent", "assistant"]
-    content: _Text
+    content: NonBlankText = Field(repr=False)
 
 
 class ConversationContext(_AIModel, revalidate_instances="always"):
@@ -40,15 +40,15 @@ class ModelMessage(_AIModel, revalidate_instances="always"):
     """Provider input. Only trusted application instructions may use system."""
 
     role: Literal["system", "user", "assistant"]
-    content: _Text
+    content: NonBlankText = Field(repr=False)
 
 
 class SummaryResult(_AIModel):
     """Generated content before support review or persistence."""
 
-    item_specifications: _Text
-    missing_information: _Text
-    suggested_question: _Text
+    item_specifications: NonBlankText = Field(repr=False)
+    missing_information: NonBlankText = Field(repr=False)
+    suggested_question: NonBlankText = Field(repr=False)
 
 
 class GenerationMetrics(_AIModel):

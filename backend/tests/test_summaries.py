@@ -19,7 +19,6 @@ from app.database.session import get_session
 from app.main import create_app
 from app.models import Case, CaseSummary, FoundItem, Message, User
 from app.modules.auth.security import create_access_token
-from app.modules.summaries.router import router
 
 pytestmark = pytest.mark.asyncio
 REPORT = "کیف مشکی با بند راه‌راه جا ماند."
@@ -91,7 +90,6 @@ async def api(session_factory, accounts_and_trips, monkeypatch):
             ]
         )
     app = create_app()
-    app.include_router(router, prefix="/api/v1")
     sessions = []
 
     async def override_session():
@@ -435,3 +433,80 @@ async def test_overlapping_posts_recheck_winner_before_insert(api, monkeypatch):
     late = await first
     assert late.status_code == 409 and late.json()["error"]["code"] == "SUMMARY_ALREADY_EXISTS"
     assert (await client.get(url)).json() == second.json()
+
+
+async def test_production_summary_routes(client):
+    response = await client.get("/openapi.json")
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+    root = "/api/v1/cases/{case_id}/summary"
+    assert {path for path in paths if "/summary" in path} == {root, root + "/review"}
+    assert set(paths[root]) == {"post", "get", "patch"}
+    assert set(paths[root + "/review"]) == {"post"}
+    for path in (root, root + "/review"):
+        for method, operation in paths[path].items():
+            code = "201" if method == "post" and path == root else "200"
+            schema = operation["responses"][code]["content"]["application/json"]["schema"]
+            assert schema["$ref"].endswith("/SummaryResponse")
+            denied = await client.request(method, path.replace("{case_id}", str(uuid4())))
+            assert denied.status_code == 401
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected", None])
+async def test_regeneration_preserves_prior_work(api, session_factory, decision):
+    client, url, case, *_, calls = api
+    assert (await client.post(url)).status_code == 201
+    edit = {"expected_version": 1, "item_specifications": "کیف با سگک شکسته"}
+    previous = (await client.patch(url, json=edit)).json()
+    assert previous["version"] == 2
+    if decision:
+        review = {"expected_version": 2, "decision": decision}
+        previous = (await client.post(url + "/review", json=review)).json()
+    intent = {"regenerate": True, "expected_version": previous["version"]}
+    if decision != "rejected":
+        assert (await client.post(url, json=intent)).status_code == 409
+        async with session_factory.begin() as session:
+            session.add(
+                Message(
+                    case_id=case.id,
+                    sender_id=case.passenger_id,
+                    role="passenger",
+                    content=CORRECTION,
+                )
+            )
+        assert (await client.get(url)).json()["is_stale"]
+    assert (await client.post(url, json={"regenerate": True})).status_code == 422
+    assert (await client.post(url, json={"expected_version": 1})).status_code == 422
+    assert len(calls) == 1
+    response = await client.post(url, json=intent)
+    assert response.status_code == 201
+    fresh = response.json()
+    assert fresh["id"] != previous["id"] and fresh["version"] == previous["version"] + 1
+    assert fresh["status"] == "draft" and not fresh["is_stale"] and not fresh["reviewed_at"]
+    assert (await client.get(url)).json() == fresh
+    assert (await client.post(url, json=intent)).status_code == 409
+    assert len(calls) == 2
+    assert (
+        await client.patch(url, json={**edit, "expected_version": previous["version"]})
+    ).status_code == 409
+    async with session_factory() as session:
+        old = await session.get(CaseSummary, UUID(previous["id"]))
+        assert json.loads(old.content)["item_specifications"] == edit["item_specifications"]
+        assert old.status == previous["status"] and old.version == previous["version"]
+        if decision:
+            assert old.reviewed_at and old.reviewed_by_id == case.assigned_agent_id
+
+
+async def test_ambiguous_latest_version_is_read_only(api, session_factory):
+    client, url, case, *_, calls = api
+    assert (await client.post(url)).status_code == 201
+    async with session_factory.begin() as session:
+        session.add(CaseSummary(case_id=case.id, version=1, content="ambiguous"))
+    for response in (
+        await client.get(url),
+        await client.post(url, json={"regenerate": True, "expected_version": 1}),
+        await client.patch(url, json={"expected_version": 1, "suggested_question": "کجا بود؟"}),
+    ):
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "SUMMARY_INCOMPATIBLE"
+    assert len(calls) == 1

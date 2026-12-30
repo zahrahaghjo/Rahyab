@@ -305,8 +305,8 @@ async def test_mock_failure_still_stops_after_two_chunks():
         expected_case_id=context.case_id,
         retry=RetryPolicy(on_attempt=counts.append),
     )
-    assert await anext(chunks) == "This is "
-    assert await anext(chunks) == "an offline "
+    assert await anext(chunks) == "روی وسیله "
+    assert await anext(chunks) == "نشونهٔ خاصی "
     with pytest.raises(AIProviderError):
         await anext(chunks)
     assert counts == [1]
@@ -393,3 +393,28 @@ async def test_stream_exhausts_default_budget_and_propagates_last_failure():
 def test_invalid_retry_limits(settings):
     with pytest.raises(ValueError):
         RetryPolicy(**settings)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_takeover_during_backoff_stops_next_attempt(streaming):
+    attempts = []
+    active = True
+
+    async def takeover(delay):
+        nonlocal active
+        active = False
+
+    async def current():
+        return active
+
+    def timeout(request):
+        raise httpx.ConnectTimeout("offline")
+
+    retry = RetryPolicy(sleep=takeover, on_attempt=attempts.append, can_retry=current)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+        provider = OpenAIProvider(
+            base_url="https://provider.invalid", api_key="test", model="test", client=client
+        )
+        with pytest.raises(AITimeoutError):
+            await run(conversation(), provider, retry, streaming)
+    assert attempts == [1]

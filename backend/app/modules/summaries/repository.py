@@ -97,13 +97,14 @@ async def current(session: AsyncSession, case_id: UUID) -> SummaryResponse:
         await session.execute(
             select(CaseSummary, _source_changed(case_id))
             .where(CaseSummary.case_id == case_id)
+            .order_by(CaseSummary.version.desc())
             .limit(2)
             .execution_options(populate_existing=True)
         )
     ).all()
     if not rows:
         raise AppException(404, "SUMMARY_NOT_FOUND", "Summary not found")
-    if len(rows) > 1:
+    if len(rows) > 1 and rows[0][0].version == rows[1][0].version:
         raise AppException(409, "SUMMARY_INCOMPATIBLE", "Cannot determine current summary")
     row, changed = rows[0]
     return deserialize(row, changed=changed)

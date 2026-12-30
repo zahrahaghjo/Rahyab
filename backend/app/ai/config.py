@@ -33,6 +33,8 @@ class AISettings(BaseSettings):
         url = AnyHttpUrl(value)
         if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
             raise ValueError("Use an HTTPS API base URL without credentials, query or fragment.")
+        if (url.path or "").rstrip("/").endswith("/chat/completions"):
+            raise ValueError("Provide the API base URL without the completion endpoint.")
         return str(url)
 
     @field_validator("llm_api_key")
@@ -41,8 +43,14 @@ class AISettings(BaseSettings):
         if info.data.get("llm_mode") != "real":
             return SecretStr("")
         key = value.get_secret_value().strip()
-        if not key:
-            raise ValueError("LLM_API_KEY is required in real mode.")
+        if (
+            not key
+            or not key.isascii()
+            or not key.isprintable()
+            or " " in key
+            or key.startswith("<")
+        ):
+            raise ValueError("LLM_API_KEY must be a valid token in real mode.")
         return SecretStr(key)
 
     @field_validator("llm_model")

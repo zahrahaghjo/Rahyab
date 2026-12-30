@@ -78,9 +78,9 @@ async def test_corrected_color_distinctive_strap_and_uncertain_location(updates)
         ("user", "[اصلاح مسافر] " + CORRECTION),
     ]
     assert all(key in messages[0].content for key in DRAFT)
-    assert count_tokens(messages[0].content) == 109
-    assert message_tokens(messages[0]) == 113
-    assert conversation_tokens(messages) == 164
+    assert count_tokens(messages[0].content) == 101
+    assert message_tokens(messages[0]) == 105
+    assert conversation_tokens(messages) == 156
 
 
 async def test_sufficient_report_keeps_three_nonempty_fields():
@@ -298,3 +298,20 @@ async def test_concurrent_cases_share_only_provider():
     texts = ["کیف با زیپ قرمز", "چمدان با چرخ شکسته"]
     results = await asyncio.gather(*(run(snapshot(text), provider) for text in texts))
     assert [result.item_specifications for result in results] == texts
+
+
+@pytest.mark.parametrize("padding", ["", "پیگیری " * 200], ids=["short", "unpunctuated"])
+async def test_complete_provider_payload_keeps_bag_location_buckle_and_correction(padding):
+    context = snapshot(
+        "یه کیف مشکی روی صندلی عقب جا گذاشتم.",
+        "یه بند فلزی داشت که سگکش شکسته بود.",
+        padding + "اشتباه گفتم، رنگش سرمه‌ای بود.",
+    )
+    provider = Recorder(REPLY)
+    await run(context, provider)
+    (payload,) = provider.calls
+    assert conversation_tokens(payload) <= 180
+    report = " ".join(message.content for message in payload[1:])
+    for detail in ("کیف", "صندلی عقب", "بند فلزی", "سگکش شکسته", "سرمه‌ای"):
+        assert detail in report
+    assert "اصلاح مسافر" in payload[-1].content

@@ -105,9 +105,6 @@ async def main(argv: list[str] | None = None) -> int:
         print(f"Expected LLM_BASE_URL={BASE_URL} and LLM_MODEL={MODEL}. No request sent.")
         return 2
     key = settings.llm_api_key.get_secret_value()
-    if not key.isascii() or not key.isprintable() or " " in key or key.startswith("<"):
-        print("Invalid or placeholder LLM_API_KEY. API key configured: no. No request sent.")
-        return 2
     if not args.live:
         print(
             f"AvalAI / {MODEL} | Configuration valid locally | API key configured: yes. "

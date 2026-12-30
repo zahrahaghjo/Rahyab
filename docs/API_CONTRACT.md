@@ -199,3 +199,17 @@ Only send `message_end` after the complete response is persisted. A disconnected
 - Handover state, history, and the passenger-visible confirmation commit atomically.
 - Never expose internal notes or private driver markers to passengers.
 - Changing endpoint paths, enums, or response shapes requires agreement and updating this document.
+
+## Support summaries
+
+The assigned agent on an in_progress case can POST `/cases/{case_id}/summary`
+with an empty object (201), PATCH the same path with expected_version and
+one or more changed text fields (200), or POST `/cases/{case_id}/summary/review`
+with expected_version and decision approved or rejected (200). Changes require
+a fresh draft. Existing summaries block ordinary creation with 409.
+
+**Provisional extensions pending team confirmation** include read-only GET
+on the same summary path (200), and POST with
+`{"regenerate":true,"expected_version":3}` for a stale or rejected summary
+(201). This appends a new draft and retains the old row. Use the returned
+ID and version. See the [request, response and error examples](../backend/app/modules/summaries/README.md).

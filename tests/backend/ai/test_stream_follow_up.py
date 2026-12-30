@@ -183,15 +183,15 @@ async def test_mock_stream_succeeds_through_service():
         part async for part in stream_follow_up(context, provider, expected_case_id=context.case_id)
     ]
     assert len(chunks) == 4
-    assert "".join(chunks) == "This is an offline test response."
+    assert "".join(chunks) == "روی وسیله نشونهٔ خاصی بود که یادتون باشه؟"
 
 
 async def test_mock_failure_after_two_chunks():
     provider = MockProvider(chunk_delay=0, fail_after_two=True)
     context = conversation()
     chunks = stream_follow_up(context, provider, expected_case_id=context.case_id)
-    assert await anext(chunks) == "This is "
-    assert await anext(chunks) == "an offline "
+    assert await anext(chunks) == "روی وسیله "
+    assert await anext(chunks) == "نشونهٔ خاصی "
     with pytest.raises(AIProviderError):
         await anext(chunks)
 
