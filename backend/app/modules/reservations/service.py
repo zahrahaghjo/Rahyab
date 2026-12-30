@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.exceptions import AppException
-from app.models import Case, CaseHistory, FoundItem, Message, Reservation, User
+from app.models import Case, CaseHistory, FoundItem, FoundReport, Message, Reservation, User
 from app.modules.chat.schemas import PublicMessage
 from app.modules.events.service import record_event
 from app.modules.reservations.schemas import (
@@ -199,8 +199,18 @@ async def reserve(
                 "Case already has an active reservation",
             )
 
+        report = await session.scalar(
+            select(FoundReport)
+            .where(
+                FoundReport.found_item_id == item.id,
+                FoundReport.status == "active",
+            )
+            .order_by(FoundReport.created_at.asc(), FoundReport.id.asc())
+            .limit(1)
+        )
         reservation = Reservation(
             found_item_id=item.id,
+            found_report_id=report.id if report is not None else None,
             agent_id=agent_id,
             case_id=case_id,
             status="active",
