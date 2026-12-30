@@ -7,10 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import AppException
-from app.models import Case, FoundItem, FoundReport, Reservation, Vehicle
+from app.models import Case, FoundItem, FoundReport, Reservation, User, Vehicle
+from app.modules.cases.service import case_title
 from app.modules.found_items.schemas import (
     CaseMatchResponse,
     CaseMatchesResponse,
+    ReportCaseMatch,
+    ReportMatchesResponse,
     FoundItemCreateRequest,
     FoundItemListResponse,
     FoundItemResponse,
@@ -248,6 +251,59 @@ async def update(session: AsyncSession, item_id: UUID, body: FoundItemUpdateRequ
                 setattr(report, key, changes[key])
     await session.commit()
     return await get_item(session, item_id)
+
+
+async def report_matches(
+    session: AsyncSession, report_id: UUID
+) -> ReportMatchesResponse:
+    report = await session.get(FoundReport, report_id)
+    if report is None:
+        raise AppException(404, "FOUND_REPORT_NOT_FOUND", "Found report not found")
+    item = await session.get(FoundItem, report.found_item_id)
+    if item is None:
+        raise AppException(409, "CANONICAL_ITEM_MISSING", "Canonical item is unavailable")
+    canonical = await _canonical_item(session, item)
+    rows = (
+        await session.execute(
+            select(Case, User.username)
+            .join(User, Case.passenger_id == User.id)
+            .where(Case.status != "closed")
+            .order_by(Case.updated_at.desc(), Case.id.desc())
+        )
+    ).all()
+    item_words = {word.casefold() for word in canonical.description.split() if len(word) > 2}
+    results = []
+    for case, passenger_username in rows:
+        reasons = []
+        score = 0
+        if case.item_type.casefold() == canonical.item_type.casefold():
+            score += 60
+            reasons.append(MatchReason(field="item_type", message="نوع وسیله یکسان است"))
+        overlap = item_words & {
+            word.casefold() for word in case.description.split() if len(word) > 2
+        }
+        if overlap:
+            score += min(40, 10 * len(overlap))
+            reasons.append(
+                MatchReason(
+                    field="description",
+                    message="واژه‌های مشترک: " + ", ".join(sorted(overlap)),
+                )
+            )
+        results.append(
+            ReportCaseMatch(
+                case_id=case.id,
+                tracking_code=case.tracking_code,
+                title=case_title(case.item_type),
+                item_type=case.item_type,
+                status=case.status,
+                passenger_username=passenger_username,
+                score=score,
+                reasons=reasons,
+            )
+        )
+    results.sort(key=lambda row: (-row.score, row.tracking_code, str(row.case_id)))
+    return ReportMatchesResponse(report_id=report.id, items=results, total=len(results))
 
 
 async def matches(session: AsyncSession, case_id: UUID, agent_id: UUID) -> CaseMatchesResponse:

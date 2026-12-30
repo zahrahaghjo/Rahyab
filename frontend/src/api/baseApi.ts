@@ -33,6 +33,19 @@ export const baseQuery: BaseQueryFn<
 export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery,
-  tagTypes: ['User', 'Trip', 'Case', 'Message', 'LostItem', 'Reservation'],
+  tagTypes: [
+    'User',
+    'Trip',
+    'Case',
+    'AgentCase',
+    'Message',
+    'InternalNote',
+    'History',
+    'Summary',
+    'LostItem',
+    'FoundItem',
+    'FoundReport',
+    'Reservation',
+  ],
   endpoints: () => ({}),
 });

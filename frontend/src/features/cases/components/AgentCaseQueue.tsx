@@ -1,17 +1,28 @@
-import { ArrowUpRight, Clock3, UserRound } from 'lucide-react';
+import { ArrowUpRight, Clock3, LoaderCircle, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Badge } from '../../../components/common/Badge';
+import { Button } from '../../../components/common/Button';
 import { Card } from '../../../components/common/Card';
 import { EmptyState } from '../../../components/common/EmptyState';
+import { ErrorState } from '../../../components/common/ErrorState';
+import { LoadingState } from '../../../components/common/LoadingState';
 import { agentItemTypeLabels } from '../agentFixtures';
-import type { AgentCaseFixture, AgentQueue } from '../agentFixtures';
+import type { AgentCaseSummary } from '../types';
+
+export type AgentQueue = 'waiting' | 'assigned' | 'closed';
 
 interface AgentCaseQueueProps {
   queue: AgentQueue;
   title: string;
   description: string;
-  cases: AgentCaseFixture[];
+  cases: AgentCaseSummary[];
+  isLoading?: boolean;
+  isFetching?: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
+  onClaim?: (caseId: string) => void;
+  claimingId?: string | null;
 }
 
 const statusLabels = {
@@ -40,6 +51,12 @@ export function AgentCaseQueue({
   title,
   description,
   cases,
+  isLoading = false,
+  isFetching = false,
+  isError = false,
+  onRetry,
+  onClaim,
+  claimingId = null,
 }: AgentCaseQueueProps) {
   return (
     <Card className="min-w-0 overflow-hidden">
@@ -48,12 +65,28 @@ export function AgentCaseQueue({
           <h2 className="font-bold text-ink">{title}</h2>
           <p className="mt-1 text-xs leading-5 text-muted">{description}</p>
         </div>
-        <Badge tone={cases.length ? 'info' : 'neutral'} aria-label={`${cases.length} پرونده`}>
+        <Badge
+          tone={cases.length ? 'info' : 'neutral'}
+          aria-label={`${cases.length} پرونده`}
+        >
           {cases.length}
         </Badge>
       </div>
 
-      {cases.length === 0 ? (
+      {isLoading ? (
+        <div className="p-4 sm:p-5">
+          <LoadingState label="در حال دریافت پرونده‌ها..." />
+        </div>
+      ) : isError ? (
+        <div className="p-4 sm:p-5">
+          <ErrorState
+            title="دریافت صف ناموفق بود"
+            message="فهرست پرونده‌ها بارگذاری نشد."
+            onRetry={onRetry}
+            isRetrying={isFetching}
+          />
+        </div>
+      ) : cases.length === 0 ? (
         <div className="p-4 sm:p-5">
           <EmptyState
             title="پرونده‌ای پیدا نشد"
@@ -63,11 +96,11 @@ export function AgentCaseQueue({
       ) : (
         <ul aria-label={`${title} list`} className="divide-y divide-line/70">
           {cases.map((caseItem) => (
-            <li key={caseItem.id}>
+            <li key={caseItem.id} className="p-4 sm:p-5">
               <Link
                 to={`/agent/cases/${caseItem.id}`}
                 aria-label={`باز کردن پرونده ${caseItem.tracking_code}`}
-                className="group block p-4 transition-colors hover:bg-brand-tint/60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand sm:p-5"
+                className="group block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -84,14 +117,14 @@ export function AgentCaseQueue({
                 </div>
 
                 <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted">
-                  {caseItem.latest_public_message}
+                  {caseItem.latest_public_message ?? caseItem.description}
                 </p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
                   <span>{agentItemTypeLabels[caseItem.item_type]}</span>
                   <span className="inline-flex items-center gap-1">
                     <UserRound size={14} aria-hidden="true" />
-                    {caseItem.passenger_name}
+                    {caseItem.passenger.username}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Clock3 size={14} aria-hidden="true" />
@@ -115,9 +148,34 @@ export function AgentCaseQueue({
                   </span>
                 </div>
               </Link>
+              {onClaim &&
+                queue === 'waiting' &&
+                caseItem.assigned_operator === null && (
+                  <div className="mt-3">
+                    <Button
+                      className="w-full"
+                      disabled={claimingId === caseItem.id}
+                      onClick={() => onClaim(caseItem.id)}
+                      aria-label={`ارجاع پرونده ${caseItem.tracking_code} به من`}
+                    >
+                      {claimingId === caseItem.id && (
+                        <LoaderCircle
+                          className="animate-spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                      )}
+                      ارجاع به من
+                    </Button>
+                  </div>
+                )}
             </li>
           ))}
         </ul>
+      )}
+      {isFetching && !isLoading && (
+        <p className="border-t border-line/70 px-4 py-2 text-[11px] text-muted">
+          در حال به‌روزرسانی…
+        </p>
       )}
       <span className="sr-only">صف: {queue}</span>
     </Card>

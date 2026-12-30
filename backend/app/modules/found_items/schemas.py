@@ -148,3 +148,20 @@ class CaseMatchesResponse(BaseModel):
     case_id: UUID
     items: list[CaseMatchResponse]
     total: int
+
+
+class ReportCaseMatch(BaseModel):
+    case_id: UUID
+    tracking_code: str
+    title: str
+    item_type: str
+    status: str
+    passenger_username: str
+    score: int
+    reasons: list[MatchReason]
+
+
+class ReportMatchesResponse(BaseModel):
+    report_id: UUID
+    items: list[ReportCaseMatch]
+    total: int
