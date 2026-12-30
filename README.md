@@ -2,7 +2,7 @@
 
 RahYab is a team project for managing passenger lost-item cases. Passengers report a missing item against a trip; support agents review the conversation and driver reports, reserve a matching physical item, and record handover. The key correctness requirement is that one physical item cannot be reserved for two cases.
 
-> **Current status on `develop`:** this is beyond the starter-schema stage. The backend contains implemented auth, trips, passenger case/chat, AI summary, found-item/report/merge/match, and reservation/handover modules. This does **not** mean the project brief is fully implemented: the support dashboard still uses fixtures for its case workflows, the full required seed is missing, and the realtime cross-browser update requirement is not integrated on `develop`. See the source and `docs/TEST_PLAN.md`; `RESULTS.md` remains the place for verified acceptance outcomes.
+> **Current status (merge of `develop` into `feature/realtime-sync`):** the backend contains implemented auth, trips, passenger/support case and chat, AI summary, found-item/report/merge/match, reservation/handover, and transactional realtime events with authenticated SSE delivery. The support dashboard is wired to backend APIs (with short polling plus realtime refresh), and the seed includes the required demo accounts and cases. See the source and `docs/TEST_PLAN.md`; `RESULTS.md` remains the place for verified acceptance outcomes.
 
 ## Documentation
 
@@ -158,7 +158,7 @@ flowchart TD
     AI -->|SSE| Web
 ```
 
-The diagram shows the current modular-monolith shape, not proof that every UI flow is connected. In particular, the support dashboard's case workflows are fixture-backed on `develop`, and no realtime event stream is wired into the application there. The backend handover transaction is owned by `backend/app/modules/reservations/service.py`; it coordinates reservation, item, case, history, and the passenger-visible confirmation. The modular monolith keeps this work within one database transaction. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design rationale.
+The diagram shows the current modular-monolith shape, not proof that every UI flow is connected. The backend handover transaction is owned by `backend/app/modules/reservations/service.py`; it coordinates reservation, item, case, history, and the passenger-visible confirmation. Realtime events are written to a transactional outbox and delivered over authenticated SSE at `GET /events/stream`. The modular monolith keeps handover within one database transaction. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design rationale.
 
 ## Trello workstreams
 

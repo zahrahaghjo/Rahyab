@@ -37,7 +37,7 @@ Feature pages and components call RTK Query endpoints through `src/api/`. Shared
 
 - Normal reads and writes use the documented JSON API.
 - Assistant generation uses POST plus SSE via `fetch` and `ReadableStream` because the request includes a body and authorization headers.
-- On the current `develop` branch, the support dashboard is fixture-backed and there is no integrated realtime event stream. The brief's requirement for messages and assignment changes to reach two browsers within two seconds without manual refresh is therefore still unverified/not complete on this branch. Any future polling or event-stream implementation must use server revisions and preserve support drafts.
+- The merged branch uses transactional realtime events written to the outbox and delivered over authenticated `GET /events/stream` SSE, alongside short-interval polling and revision checks. The support panel preserves per-account/per-case drafts and updates messages, assignments, and status from realtime events. The two-browser realtime acceptance scenario must still be verified end-to-end and recorded in `RESULTS.md`.
 - Opening a chat must not stop an assistant stream. Explicit escalation followed by an agent claim must stop/supersede it.
 
 ## Handover transaction

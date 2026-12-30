@@ -25,8 +25,16 @@ export interface MessageListResponse {
 export interface InternalNote {
   id: string;
   role: MessageRole;
+  author_id?: string | null;
   content: string;
   created_at: string;
   client_message_id: string | null;
   author_username: string | null;
+}
+
+export interface InternalNoteListResponse {
+  items: InternalNote[];
+  total: number;
+  page: number;
+  page_size: number;
 }

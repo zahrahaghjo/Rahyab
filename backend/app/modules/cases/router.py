@@ -5,7 +5,6 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.error_schemas import ErrorResponse
-from app.core.exceptions import AppException
 from app.database.session import get_session
 from app.models.user import User
 from app.modules.auth.dependencies import CurrentUser, require_roles
@@ -16,6 +15,7 @@ from app.modules.cases.schemas import (
     CaseCreateRequest,
     CaseDetailResponse,
     CaseListResponse,
+    CaseQueue,
     CaseSummary,
     ClaimRequest,
     EscalateRequest,
@@ -38,6 +38,9 @@ router = APIRouter(
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
 PassengerDependency = Annotated[User, Depends(require_roles("passenger"))]
 AgentDependency = Annotated[User, Depends(require_roles("agent"))]
+AssignActorDependency = Annotated[
+    User, Depends(require_roles("agent", "admin"))
+]
 
 
 @router.post("", response_model=CaseSummary, status_code=201)
@@ -55,23 +58,23 @@ async def list_cases(
     user: CurrentUser,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 10,
-    queue: Annotated[str | None, Query()] = None,
-    q: Annotated[str | None, Query()] = None,
-    item_type: Annotated[str | None, Query()] = None,
+    queue: CaseQueue | None = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    tracking_code: Annotated[str | None, Query(max_length=50)] = None,
+    item_type: Annotated[str | None, Query(max_length=100)] = None,
 ) -> CaseListResponse | AgentCaseListResponse:
     if user.role == "passenger":
         return await list_passenger_cases(session, user.id, page, page_size)
-    if user.role == "agent":
-        return await list_agent_cases(
-            session,
-            user.id,
-            page,
-            page_size,
-            queue=queue,
-            tracking_code=q,
-            item_type=item_type,
-        )
-    raise AppException(403, "FORBIDDEN", "You do not have permission to access this resource")
+    return await list_agent_cases(
+        session,
+        user.id,
+        page,
+        page_size,
+        queue=queue,
+        tracking_code=q or tracking_code,
+        item_type=item_type,
+        actor_role=user.role,
+    )
 
 
 @router.get("/{case_id}", response_model=CaseDetailResponse | AgentCaseDetail)
@@ -82,9 +85,7 @@ async def get_case(
 ) -> CaseDetailResponse | AgentCaseDetail:
     if user.role == "passenger":
         return await get_passenger_case(session, user.id, case_id)
-    if user.role == "agent":
-        return await get_agent_case(session, case_id)
-    raise AppException(403, "FORBIDDEN", "You do not have permission to access this resource")
+    return await get_agent_case(session, case_id)
 
 
 @router.post("/{case_id}/claim", response_model=AgentCaseDetail)
@@ -109,9 +110,9 @@ async def assign_case_endpoint(
     case_id: UUID,
     body: AssignRequest,
     session: SessionDependency,
-    agent: AgentDependency,
+    actor: AssignActorDependency,
 ) -> AgentCaseDetail:
-    return await assign_case(session, case_id, agent.id, body)
+    return await assign_case(session, case_id, actor, body)
 
 
 @router.post("/{case_id}/escalate", response_model=CaseSummary)

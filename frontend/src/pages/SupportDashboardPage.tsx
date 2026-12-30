@@ -15,6 +15,7 @@ import {
   agentQueueLabels,
 } from '../features/cases/agentFixtures';
 import type { ItemType } from '../features/cases/types';
+import { useRealtimeEvent, useRealtimeResync } from '../features/realtime';
 
 const queueOrder: AgentQueue[] = ['waiting', 'assigned', 'closed'];
 
@@ -64,6 +65,24 @@ export function SupportDashboardPage() {
     }),
     [waitingQuery, assignedQuery, closedQuery],
   );
+
+  useRealtimeEvent((event) => {
+    if (
+      event.event_type === 'case.created' ||
+      event.event_type === 'case.assignment_changed' ||
+      event.event_type === 'case.status_changed'
+    ) {
+      void waitingQuery.refetch();
+      void assignedQuery.refetch();
+      void closedQuery.refetch();
+    }
+  });
+
+  useRealtimeResync(() => {
+    void waitingQuery.refetch();
+    void assignedQuery.refetch();
+    void closedQuery.refetch();
+  });
 
   async function handleClaim(caseId: string) {
     setClaimError('');

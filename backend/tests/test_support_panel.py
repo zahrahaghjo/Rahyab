@@ -16,6 +16,7 @@ from app.models import (
     FoundItem,
     FoundReport,
     Message,
+    RealtimeEvent,
     Reservation,
 )
 from app.modules.auth.security import hash_password
@@ -30,6 +31,7 @@ async def support_tables(session_factory) -> None:
         for table in (
             Case.__table__,
             Message.__table__,
+            RealtimeEvent.__table__,
             ChatAttempt.__table__,
             CaseHistory.__table__,
             CaseSummary.__table__,

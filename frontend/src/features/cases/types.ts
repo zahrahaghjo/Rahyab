@@ -24,6 +24,7 @@ export interface CaseSummary {
   revision: number;
   created_at: string;
   updated_at: string;
+  passenger?: Operator;
 }
 
 export interface CaseDetail extends CaseSummary {

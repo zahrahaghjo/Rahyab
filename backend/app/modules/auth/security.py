@@ -41,3 +41,13 @@ def decode_access_token(token: str) -> UUID:
         options={"require_exp": True, "require_sub": True},
     )
     return UUID(payload["sub"])
+
+
+def access_token_expiry(token: str) -> datetime:
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[ALGORITHM],
+        options={"require_exp": True, "require_sub": True},
+    )
+    return datetime.fromtimestamp(payload["exp"], tz=timezone.utc)

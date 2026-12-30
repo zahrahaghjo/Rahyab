@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +17,18 @@ from app.core.exception_handlers import (
     validation_exception_handler,
 )
 from app.core.exceptions import AppException
+from app.modules.events.service import relay_forever
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    relay = asyncio.create_task(relay_forever(settings.event_relay_interval_seconds))
+    try:
+        yield
+    finally:
+        relay.cancel()
+        with suppress(asyncio.CancelledError):
+            await relay
 
 
 class RahYabAPI(FastAPI):
@@ -32,6 +47,7 @@ def create_app() -> FastAPI:
     app = RahYabAPI(
         title="RahYab API",
         version="1.0.0",
+        lifespan=lifespan,
         responses={
             422: {"model": ErrorResponse, "description": "Request validation failed"},
             500: {"model": ErrorResponse, "description": "Internal server error"},

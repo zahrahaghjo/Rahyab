@@ -15,7 +15,9 @@ import { chatApi } from '../../api/chat';
 import { Button } from '../../components/common/Button';
 import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
+import { useRealtimeEvent, useRealtimeResync } from '../realtime';
 import { formatTime } from '../../utils/formatDate';
+import { mergeMessages } from './messages';
 import type { CaseMessage } from './types';
 
 interface ChatThreadProps {
@@ -28,15 +30,6 @@ const senderLabels = {
   assistant: 'دستیار هوشمند',
   system: 'سامانه',
 };
-
-function sortMessages(messages: CaseMessage[]) {
-  const unique = [...new Map(messages.map((item) => [item.id, item])).values()];
-  return unique.sort(
-    (left, right) =>
-      new Date(left.created_at).getTime() -
-        new Date(right.created_at).getTime() || left.id.localeCompare(right.id),
-  );
-}
 
 export function ChatThread({ caseId }: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
@@ -52,6 +45,17 @@ export function ChatThread({ caseId }: ChatThreadProps) {
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => () => controller.current?.abort(), []);
+
+  useRealtimeEvent((event) => {
+    if (event.event_type !== 'message.created' || event.case_id !== caseId) {
+      return;
+    }
+    setMessages((current) => mergeMessages(current, [event.message]));
+  });
+
+  useRealtimeResync(() => {
+    setRefreshToken((value) => value + 1);
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +79,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
           if (!next.items.length) break;
           loaded.push(...next.items);
         }
-        if (!cancelled) setMessages(sortMessages(loaded));
+        if (!cancelled) setMessages((current) => mergeMessages(current, loaded));
       } catch {
         if (!cancelled) setLoadError(true);
       } finally {
@@ -101,10 +105,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         client_message_id: null,
         can_retry: false,
       };
-      return sortMessages([
-        ...current.filter((item) => item.id !== id),
-        assistantMessage,
-      ]);
+      return mergeMessages(current, [assistantMessage]);
     });
   }
 
@@ -120,8 +121,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
     setSendError('');
     setSending(true);
     setMessages((current) =>
-      sortMessages([
-        ...current,
+      mergeMessages(current, [
         {
           id: clientMessageId,
           role: 'passenger',

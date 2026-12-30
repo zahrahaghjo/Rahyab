@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.ai.mock_provider import MockProvider
 from app.ai.prompts import FOLLOW_UP_SYSTEM_PROMPT
-from app.models import Case, CaseSummary, ChatAttempt, Message
+from app.models import Case, CaseSummary, ChatAttempt, Message, RealtimeEvent
 from app.modules.chat import attempts
 
 
@@ -20,7 +20,7 @@ async def test_passenger_stream_retry_and_assigned_summary(
     monkeypatch.setattr(attempts, "SessionLocal", session_factory)
     async with session_factory.begin() as session:
         conn = await session.connection()
-        for model in (Case, Message, ChatAttempt, CaseSummary):
+        for model in (Case, Message, ChatAttempt, CaseSummary, RealtimeEvent):
             await conn.run_sync(model.__table__.create)
         # Chat uses PostgreSQL's wall clock for ordering inserts.
         raw = await conn.get_raw_connection()

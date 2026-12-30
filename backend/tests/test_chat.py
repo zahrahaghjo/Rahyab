@@ -7,7 +7,7 @@ import pytest_asyncio
 from sqlalchemy import func, select
 
 from app.core.config import settings
-from app.models import Case, ChatAttempt, Message
+from app.models import Case, ChatAttempt, Message, RealtimeEvent
 from app.modules.auth.security import create_access_token
 
 pytestmark = pytest.mark.asyncio
@@ -26,7 +26,12 @@ async def login(client, username):
 async def case_id(session_factory, accounts_and_trips):
     async with session_factory.begin() as session:
         connection = await session.connection()
-        for table in (Case.__table__, Message.__table__, ChatAttempt.__table__):
+        for table in (
+            Case.__table__,
+            Message.__table__,
+            ChatAttempt.__table__,
+            RealtimeEvent.__table__,
+        ):
             await connection.run_sync(table.create)
         case = Case(
             passenger_id=accounts_and_trips["passenger_a_id"],
@@ -70,6 +75,18 @@ async def check_denied(client, case_id, status, code):
         assert response.json()["error"]["code"] == code
 
 
+async def check_stream_denied(client, case_id, status, code):
+    prefix = f"/api/v1/cases/{case_id}"
+    for response in (
+        await client.post(
+            prefix + "/chat/stream", json={"content": "hi", "client_message_id": str(uuid4())}
+        ),
+        await client.post(prefix + "/chat/retry", json={"message_id": str(uuid4())}),
+    ):
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == code
+
+
 async def test_login_and_history(client, case_id):
     await login(client, "passenger-a")
     response = await client.get(f"/api/v1/cases/{case_id}/messages")
@@ -102,7 +119,14 @@ async def test_missing_invalid_expired_cookies(client, accounts_and_trips, monke
 )
 async def test_role_and_owner(client, case_id, session_factory, username, status, code):
     await login(client, username)
-    await check_denied(client, case_id, status, code)
+    if status == 403:
+        history = await client.get(f"/api/v1/cases/{case_id}/messages")
+        assert history.status_code == 200
+        assert [item["content"] for item in history.json()["items"]] == ["public question"]
+        assert "private note" not in history.text
+        await check_stream_denied(client, case_id, status, code)
+    else:
+        await check_denied(client, case_id, status, code)
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(Message)) == 2
         assert await session.scalar(select(func.count()).select_from(ChatAttempt)) == 0

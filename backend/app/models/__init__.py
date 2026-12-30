@@ -9,6 +9,7 @@ from app.models.chat_attempt import ChatAttempt
 from app.models.reservation import Reservation
 from app.models.case_history import CaseHistory
 from app.models.case_summary import CaseSummary
+from app.models.realtime_event import RealtimeEvent
 
 __all__ = [
     "User",
@@ -22,4 +23,5 @@ __all__ = [
     "Reservation",
     "CaseHistory",
     "CaseSummary",
+    "RealtimeEvent",
 ]

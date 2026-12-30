@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app.models.case import Case
 from app.models.message import Message
+from app.models.realtime_event import RealtimeEvent
 from app.modules.cases import service as case_service
 
 pytestmark = pytest.mark.asyncio
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.asyncio
 async def case_tables(session_factory) -> None:
     async with session_factory() as session:
         connection = await session.connection()
-        for table in (Case.__table__, Message.__table__):
+        for table in (Case.__table__, Message.__table__, RealtimeEvent.__table__):
             await connection.run_sync(
                 lambda sync_connection, current=table: current.create(
                     sync_connection, checkfirst=True
@@ -83,6 +84,25 @@ async def test_passenger_can_create_case_with_initial_message(
         assert message.client_message_id == payload["client_message_id"]
         assert message.stream_status == "completed"
 
+        events = list(
+            await session.scalars(
+                select(RealtimeEvent).where(
+                    RealtimeEvent.case_id == UUID(body["id"])
+                )
+            )
+        )
+        assert [event.event_type for event in events] == ["case.created"]
+        assert events[0].visibility == "public"
+        assert events[0].sequence is None
+        assert events[0].published_at is None
+        created_case = events[0].payload["case"]
+        assert created_case["id"] == body["id"]
+        assert created_case["tracking_code"] == body["tracking_code"]
+        assert created_case["passenger"] == {
+            "id": str(accounts_and_trips["passenger_a_id"]),
+            "username": "passenger-a",
+        }
+
     messages_response = await client.get(
         f"/api/v1/cases/{body['id']}/messages?page=1&page_size=100"
     )
@@ -108,6 +128,10 @@ async def test_cannot_create_case_for_another_passengers_trip(
     assert response.json()["error"]["code"] == "TRIP_NOT_FOUND"
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(Case)) == 0
+        assert (
+            await session.scalar(select(func.count()).select_from(RealtimeEvent))
+            == 0
+        )
 
 
 async def test_case_creation_is_idempotent_for_same_key_and_payload(
@@ -128,6 +152,10 @@ async def test_case_creation_is_idempotent_for_same_key_and_payload(
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(Case)) == 1
         assert await session.scalar(select(func.count()).select_from(Message)) == 1
+        assert (
+            await session.scalar(select(func.count()).select_from(RealtimeEvent))
+            == 1
+        )
 
 
 async def test_reusing_case_creation_key_with_different_payload_conflicts(
@@ -171,6 +199,10 @@ async def test_case_creation_rolls_back_when_initial_message_fails(
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(Case)) == 0
         assert await session.scalar(select(func.count()).select_from(Message)) == 0
+        assert (
+            await session.scalar(select(func.count()).select_from(RealtimeEvent))
+            == 0
+        )
 
 
 async def test_list_cases_is_owned_paginated_and_includes_operator(

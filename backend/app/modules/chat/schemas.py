@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 
-class ChatStreamRequest(BaseModel):
+class MessageCreateRequest(BaseModel):
     content: str
     client_message_id: UUID
 
@@ -14,6 +14,10 @@ class ChatStreamRequest(BaseModel):
         if not value.strip():
             raise ValueError("Message cannot be blank")
         return value
+
+
+class ChatStreamRequest(MessageCreateRequest):
+    pass
 
 
 class MessageReference(BaseModel):
@@ -53,8 +57,16 @@ class PublicMessage(BaseModel, from_attributes=True):
 
 class InternalNoteResponse(BaseModel, from_attributes=True):
     id: UUID
-    role: str
+    role: str = "agent"
+    author_id: UUID | None = None
     content: str
     created_at: datetime
     client_message_id: str | None
     author_username: str | None
+
+
+class InternalNoteListResponse(BaseModel):
+    items: list[InternalNoteResponse]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)

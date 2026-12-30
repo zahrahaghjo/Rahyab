@@ -25,6 +25,7 @@ from app.modules.cases.schemas import (
     CaseSummary,
     OperatorResponse,
 )
+from app.modules.events.service import record_event
 from app.modules.reservations.schemas import ReservationResponse
 from app.modules.trips.schemas import TripResponse, VehicleResponse
 
@@ -174,6 +175,19 @@ async def create_case(
             session.add(_build_initial_message(case.id, passenger_id, payload))
             await session.flush()
             await session.refresh(case)
+            passenger = await session.get(User, passenger_id)
+            created_payload = _case_summary(case, None).model_dump(mode="json")
+            if passenger is not None:
+                created_payload["passenger"] = {
+                    "id": str(passenger.id),
+                    "username": passenger.username,
+                }
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="case.created",
+                payload={"case": created_payload},
+            )
             await session.commit()
             return _case_summary(case, None)
         except IntegrityError:
@@ -273,16 +287,21 @@ async def list_agent_cases(
     queue: str | None,
     tracking_code: str | None,
     item_type: str | None,
+    actor_role: str = "agent",
 ) -> AgentCaseListResponse:
     filters = []
     if queue == "waiting":
         filters.extend(
-            [Case.assigned_agent_id.is_(None), Case.status == "waiting_agent"]
+            [
+                Case.assigned_agent_id.is_(None),
+                Case.status.in_(("ai_handling", "waiting_agent")),
+            ]
         )
-    elif queue == "mine":
-        filters.extend(
-            [Case.assigned_agent_id == agent_id, Case.status != "closed"]
-        )
+    elif queue in ("mine", "assigned"):
+        filters.append(Case.assigned_agent_id.is_not(None))
+        filters.append(Case.status != "closed")
+        if actor_role == "agent":
+            filters.append(Case.assigned_agent_id == agent_id)
     elif queue == "closed":
         filters.append(Case.status == "closed")
     elif queue is not None:
@@ -420,8 +439,10 @@ async def claim_case(
                 409, "CASE_ALREADY_ASSIGNED", "Case is already assigned to another agent"
             )
         if case.status not in ("ai_handling", "waiting_agent"):
-            raise AppException(409, "CASE_NOT_ACTIVE", "Case cannot be claimed")
+            raise AppException(409, "CASE_NOT_CLAIMABLE", "Case cannot be claimed")
 
+        previous_agent_id = case.assigned_agent_id
+        previous_status = case.status
         case.assigned_agent_id = agent_id
         case.status = "in_progress"
         case.assignment_version += 1
@@ -438,8 +459,38 @@ async def claim_case(
                 reason=reason,
             )
         )
+        await session.flush()
+        await session.refresh(case)
+        assigned_agent = await session.get(User, agent_id)
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.assignment_changed",
+            payload={
+                "assigned_agent": {
+                    "id": str(agent_id),
+                    "username": assigned_agent.username,
+                },
+                "previous_assigned_agent_id": (
+                    str(previous_agent_id) if previous_agent_id else None
+                ),
+                "revision": case.revision,
+            },
+        )
+        if case.status != previous_status:
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="case.status_changed",
+                payload={"status": case.status, "revision": case.revision},
+            )
         await session.commit()
         return await get_agent_case(session, case_id)
+    except IntegrityError:
+        await session.rollback()
+        raise AppException(
+            409, "CASE_ALREADY_ASSIGNED", "Case assignment changed"
+        ) from None
     except Exception:
         if session.in_transaction():
             await session.rollback()
@@ -449,9 +500,11 @@ async def claim_case(
 async def assign_case(
     session: AsyncSession,
     case_id: UUID,
-    actor_id: UUID,
+    actor: User,
     payload: AssignRequest,
 ) -> AgentCaseDetail:
+    actor_id = actor.id
+    actor_role = actor.role
     await session.rollback()
     key = f"assign:{payload.idempotency_key}" if payload.idempotency_key else None
     try:
@@ -476,19 +529,37 @@ async def assign_case(
                     )
                 await session.rollback()
                 return await get_agent_case(session, case_id)
-        if case.assigned_agent_id != actor_id:
-            raise AppException(404, "CASE_NOT_FOUND", "Case not found")
+        if actor_role == "agent":
+            if case.assigned_agent_id is None:
+                raise AppException(
+                    403,
+                    "FORBIDDEN",
+                    "You do not have permission to access this resource",
+                )
+            if case.assigned_agent_id != actor_id:
+                raise AppException(404, "CASE_NOT_FOUND", "Case not found")
         if case.status == "closed":
-            raise AppException(409, "CASE_NOT_ACTIVE", "Case is closed")
+            raise AppException(409, "CASE_NOT_ASSIGNABLE", "Case is closed")
         if case.assigned_agent_id == payload.agent_id:
-            await session.rollback()
-            return await get_agent_case(session, case_id)
+            raise AppException(
+                409,
+                "CASE_ALREADY_ASSIGNED",
+                "Case is already assigned to this agent",
+            )
         target = await session.get(User, payload.agent_id)
         if target is None or target.role != "agent":
             raise AppException(404, "AGENT_NOT_FOUND", "Support agent not found")
+        if case.assigned_agent_id is not None and not payload.reason:
+            raise AppException(
+                422,
+                "REASSIGNMENT_REASON_REQUIRED",
+                "A reason is required when reassigning a case",
+            )
 
-        previous_agent = case.assigned_agent_id
+        previous_agent_id = case.assigned_agent_id
+        previous_status = case.status
         case.assigned_agent_id = target.id
+        case.status = "in_progress"
         case.assignment_version += 1
         case.revision += 1
         case.updated_at = datetime.now(timezone.utc)
@@ -496,15 +567,44 @@ async def assign_case(
             CaseHistory(
                 case_id=case.id,
                 actor_id=actor_id,
-                from_agent_id=previous_agent,
+                from_agent_id=previous_agent_id,
                 to_agent_id=target.id,
-                event_type="case_reassigned" if previous_agent else "case_assigned",
+                event_type="case_reassigned" if previous_agent_id else "case_assigned",
                 idempotency_key=key,
                 reason=payload.reason,
             )
         )
+        await session.flush()
+        await session.refresh(case)
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.assignment_changed",
+            payload={
+                "assigned_agent": {
+                    "id": str(target.id),
+                    "username": target.username,
+                },
+                "previous_assigned_agent_id": (
+                    str(previous_agent_id) if previous_agent_id else None
+                ),
+                "revision": case.revision,
+            },
+        )
+        if case.status != previous_status:
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="case.status_changed",
+                payload={"status": case.status, "revision": case.revision},
+            )
         await session.commit()
         return await get_agent_case(session, case_id)
+    except IntegrityError:
+        await session.rollback()
+        raise AppException(
+            409, "CASE_ASSIGNMENT_CONFLICT", "Case assignment changed"
+        ) from None
     except Exception:
         if session.in_transaction():
             await session.rollback()
@@ -543,7 +643,9 @@ async def escalate_case(
                     )
                 case_id_value = case.id
                 await session.rollback()
-                return await _passenger_case_summary(session, passenger_id, case_id_value)
+                return await _passenger_case_summary(
+                    session, passenger_id, case_id_value
+                )
         if case.status == "waiting_agent":
             case_id_value = case.id
             await session.rollback()
@@ -563,6 +665,14 @@ async def escalate_case(
                 idempotency_key=key,
                 reason=reason,
             )
+        )
+        await session.flush()
+        await session.refresh(case)
+        record_event(
+            session,
+            case_id=case.id,
+            event_type="case.status_changed",
+            payload={"status": case.status, "revision": case.revision},
         )
         await session.commit()
         return _case_summary(case, None)

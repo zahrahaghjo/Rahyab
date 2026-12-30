@@ -32,6 +32,7 @@ import { PageHeader } from '../components/common/PageHeader';
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useAuth } from '../features/auth';
 import type { AgentCaseDetail } from '../features/cases/types';
+import { useRealtimeEvent, useRealtimeResync } from '../features/realtime';
 import { AgentInternalNotesPanel } from '../features/chat/AgentInternalNotesPanel';
 import type { AgentInternalNote } from '../features/chat/AgentInternalNotesPanel';
 import { ReservationPanel } from '../features/reservations/ReservationPanel';
@@ -169,6 +170,27 @@ export function SupportCasePage() {
       })),
     [notesQuery.data],
   );
+
+  useRealtimeEvent((event) => {
+    if (!caseId || event.case_id !== caseId) return;
+    if (event.event_type === 'message.created') {
+      if (event.message.visibility === 'internal') {
+        void notesQuery.refetch();
+      } else {
+        void messagesQuery.refetch();
+      }
+      return;
+    }
+    void caseQuery.refetch();
+    if (isAssignedToMe) void historyQuery.refetch();
+  });
+
+  useRealtimeResync(() => {
+    void caseQuery.refetch();
+    void messagesQuery.refetch();
+    void notesQuery.refetch();
+    if (isAssignedToMe) void historyQuery.refetch();
+  });
 
   if (!caseId) {
     return (

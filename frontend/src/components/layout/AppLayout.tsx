@@ -14,10 +14,7 @@ export function AppLayout() {
   const { user, logout, isLoggingOut } = useAuth();
   const navItems =
     user?.role === 'agent'
-      ? [
-          ...passengerNavItems,
-          { to: '/agent', label: 'پنل پشتیبانی', icon: Headset },
-        ]
+      ? [{ to: '/agent', label: 'پنل پشتیبانی', icon: Headset }]
       : passengerNavItems;
 
   async function handleLogout() {
@@ -30,7 +27,7 @@ export function AppLayout() {
       <header className="sticky top-0 z-20 border-b border-line/70 bg-surface/80 backdrop-blur-xl">
         <div className="mx-auto grid min-h-16 w-full max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 sm:gap-4 sm:px-4 md:px-6">
           <NavLink
-            to="/trips"
+            to={user?.role === 'agent' ? '/agent' : '/trips'}
             className="flex shrink-0 items-center justify-self-start gap-2 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
           >
             <img

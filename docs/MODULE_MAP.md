@@ -1,6 +1,6 @@
 # Module map
 
-This maps the current `develop` layout and ownership boundaries. Backend modules listed below contain code, but module presence alone does not prove that all brief behavior is complete or that the frontend is integrated; in particular, the support dashboard currently uses fixtures for case workflows.
+This maps the current layout and ownership boundaries. Backend modules listed below contain code, and the support dashboard is integrated with the case, chat, reservation, summary, and found-item APIs; module presence alone still does not prove every brief behavior is verified.
 
 | Domain | Backend location | Frontend location | Owns |
 |---|---|---|---|
@@ -24,8 +24,8 @@ This maps the current `develop` layout and ownership boundaries. Backend modules
 
 Cross-module workflows call the service that owns the state transition. For example, case closure without handover calls the reservations service to release an active reservation within the coordinated transaction.
 
-## Current integration notes on `develop`
+## Current integration notes
 
-- Auth, passenger trips/cases/chat, found-item and report operations, reservations, and summary routes are registered in `backend/app/api/v1/router.py`.
-- Support-agent case queues/assignment UI is not integrated with those backend workflows on this branch; the dashboard uses frontend fixtures.
-- No realtime outbox or `GET /events/stream` route is registered on this branch. The two-browser realtime requirement remains open; do not infer completion from the separate `feature/realtime-sync` branch.
+- Auth, passenger and support cases/chat, found-item and report operations, reservations, summaries, and realtime events are registered in `backend/app/api/v1/router.py`.
+- Support-agent queues, case workspace, assignment, replies, internal notes, reservations, matches, and summaries are wired through `frontend/src/api/supportCasesApi.ts` and related API modules.
+- The realtime outbox (`app.modules.events`) and `GET /events/stream` deliver assignment, status, case-creation, and message events to authenticated clients; support pages also poll as a fallback.

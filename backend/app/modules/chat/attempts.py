@@ -10,6 +10,7 @@ from app.database.session import SessionLocal
 from app.models.case import Case
 from app.models.chat_attempt import ChatAttempt
 from app.models.message import Message
+from app.modules.events.service import record_event
 
 from .schemas import ChatStreamRequest, MessageReference, PublicMessage
 from .service import owned_case, save_passenger_message
@@ -181,4 +182,10 @@ async def finish(run: Run, status: str, content: str = "") -> str:
         reply.stream_status = status
         if status == "completed":
             reply.content = content
+            record_event(
+                session,
+                case_id=case.id,
+                event_type="message.created",
+                payload={"message": PublicMessage.model_validate(reply).model_dump(mode="json")},
+            )
         return status
