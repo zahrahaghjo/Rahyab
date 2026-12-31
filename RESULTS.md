@@ -26,6 +26,27 @@ This file is the delivery report required by the project brief. Fill it only wit
 | Chat 3 | TODO | TODO | TODO | TODO | TODO |
 | Chat 4 | TODO | TODO | TODO | TODO | TODO |
 
+## Concurrency, reliability, and recovery follow-up (2026-12-31)
+
+The existing backend already implements transactional state changes, current-agent
+authorization, revisions, idempotency, and history persistence. This follow-up
+adds PostgreSQL regression coverage for failure and recovery boundaries; no API
+request/response contract was changed.
+
+| Scenario | Command/setup | Expected result | Actual result | Status |
+|---|---|---|---|---|
+| A09: pre-commit handover failure | `test_reservations_postgres.py` on isolated PostgreSQL; injected failure while recording outbox events, after handover writes were staged | Transaction rolls back; reservation/item stay active/reserved, case stays open, and no confirmation/history is left | Verified using a fresh session after the injected failure | Passed |
+| A10: committed handover, response lost, pool reconnect and retry | Same test module; invoke and commit service operation, dispose DB pool, retry HTTP request with original idempotency key | Retry returns committed result; no duplicate handover history or passenger confirmation | One delivery history row and one confirmation remained after reconnect/replay | Passed |
+| PostgreSQL reservation regression suite | `pytest -q backend/tests/test_reservations_postgres.py -ra` after the reservation refactor, with `TEST_DATABASE_URL` pointing only to `rahyab_test` | Existing reservation/claim/idempotency cases plus the two recovery regressions pass | 18 passed in 14.82s | Passed |
+| Full backend suite with PostgreSQL | `pytest -q backend/tests -ra` after the reservation refactor, with `TEST_DATABASE_URL` pointing only to `rahyab_test` | All backend tests, including PostgreSQL concurrency cases, pass | 211 passed in 237.98s; no skips | Passed |
+| Ruff and whitespace | `ruff check backend/tests/test_reservations_postgres.py`; `git diff --check` | No lint or patch-format errors | Ruff passed; diff check passed (Git emitted only its LF/CRLF advisory) | Passed |
+
+After the reservation transaction refactor, the local SQLite-backed backend suite
+passed 194 tests with 17 PostgreSQL-only skips in 253.59s. The PostgreSQL suite
+was then rerun against `rahyab_test`: the reservation module passed 18 tests and
+the full backend suite passed 211 tests with no skips. Ruff passed for the
+reservation service and tests.
+
 ## Security and local load checks (2026-12-31)
 
 These checks ran against the local development API and a separate, seeded

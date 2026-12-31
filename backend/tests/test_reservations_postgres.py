@@ -24,6 +24,7 @@ from app.models import (
     User,
 )
 from app.modules.auth.security import hash_password
+from app.modules.reservations import service as reservation_service
 
 pytestmark = pytest.mark.asyncio
 
@@ -479,6 +480,130 @@ async def test_handover_is_atomic_and_idempotent(
         assert case.status == "closed"
         assert len(messages) == 1
         assert len(history) == 1
+
+
+async def test_handover_failure_before_commit_rolls_back_everything(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = UUID(reserved.json()["id"])
+    key = uuid4()
+
+    def fail_before_commit(*args, **kwargs):
+        raise RuntimeError("injected pre-commit failure")
+
+    monkeypatch.setattr(reservation_service, "record_event", fail_before_commit)
+    with pytest.raises(RuntimeError, match="injected pre-commit failure"):
+        async with session_factory() as session:
+            await reservation_service.handover(
+                session,
+                accounts_and_trips["agent_id"],
+                reservation_id,
+                key,
+            )
+
+    async with session_factory() as session:
+        reservation = await session.get(Reservation, reservation_id)
+        item = await session.get(FoundItem, item_id)
+        case = await session.get(Case, case_id)
+        messages = list(
+            await session.scalars(
+                select(Message).where(
+                    Message.case_id == case_id,
+                    Message.content == "وسیلهٔ جامانده برای شما تحویل شد.",
+                )
+            )
+        )
+        handovers = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+        )
+        assert reservation.status == "active"
+        assert item.status == "reserved"
+        assert case.status == "in_progress"
+        assert messages == []
+        assert handovers == []
+
+
+async def test_committed_handover_recovers_after_lost_response_and_reconnect(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    if session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Reconnect recovery requires persistent PostgreSQL storage")
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id)
+    reservation_id = UUID(reserved.json()["id"])
+    key = uuid4()
+
+    # Model a response lost after the service commits: commit directly, then
+    # retry the same HTTP operation using the original idempotency key.
+    async with session_factory() as session:
+        committed = await reservation_service.handover(
+            session,
+            accounts_and_trips["agent_id"],
+            reservation_id,
+            key,
+        )
+    assert committed.case.status == "closed"
+
+    await session_factory.kw["bind"].dispose()
+    replay = await client.post(
+        f"/api/v1/reservations/{reservation_id}/handover",
+        json={"idempotency_key": str(key)},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["reservation"]["status"] == "delivered"
+    assert replay.json()["case"]["status"] == "closed"
+
+    async with session_factory() as session:
+        reservation = await session.get(Reservation, reservation_id)
+        item = await session.get(FoundItem, item_id)
+        case = await session.get(Case, case_id)
+        handovers = list(
+            await session.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+        )
+        confirmations = list(
+            await session.scalars(
+                select(Message).where(
+                    Message.case_id == case_id,
+                    Message.content == "وسیلهٔ جامانده برای شما تحویل شد.",
+                )
+            )
+        )
+        assert reservation.status == "delivered"
+        assert item.status == "delivered"
+        assert case.status == "closed"
+        assert len(handovers) == 1
+        assert handovers[0].actor_id == accounts_and_trips["agent_id"]
+        assert handovers[0].created_at is not None
+        assert len(confirmations) == 1
 
 
 async def test_close_without_handover_cancels_active_reservation(
