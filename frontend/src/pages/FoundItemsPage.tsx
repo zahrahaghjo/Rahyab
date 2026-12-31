@@ -1,109 +1,120 @@
-import { CheckCircle2, LoaderCircle, Plus, Search, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
 
 import { getApiErrorMessage } from '../api/apiError';
-import {
-  useCreateFoundItemMutation,
-  useGetFoundItemsQuery,
-} from '../api/foundItemsApi';
+import { useGetFoundReportsQuery } from '../api/foundItemsApi';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
 import { ErrorState } from '../components/common/ErrorState';
 import { LoadingState } from '../components/common/LoadingState';
+import { Modal } from '../components/common/Modal';
 import { PageHeader } from '../components/common/PageHeader';
+import { Pagination } from '../components/common/Pagination';
+import { SelectField } from '../components/common/SelectField';
+import type { SelectFieldOption } from '../components/common/SelectField';
 import { agentItemTypeLabels } from '../features/cases/agentFixtures';
+import { itemTypeMeta } from '../features/cases/presentation';
 import type { ItemType } from '../features/cases/types';
-import { FoundItemCard } from '../features/lost-items/FoundItemCard';
-import type { FoundItemStatus } from '../features/lost-items/types';
+import { DriverReportCard } from '../features/lost-items/DriverReportCard';
+import { DriverReportForm } from '../features/lost-items/DriverReportForm';
+import type { FoundReportStatus } from '../features/lost-items/types';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
-type StatusFilter = 'all' | FoundItemStatus;
+type StatusFilter = 'all' | FoundReportStatus;
 
 const statusFilters: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'همه گزارش‌ها' },
-  { value: 'free', label: 'آزاد برای بررسی' },
-  { value: 'reserved', label: 'رزروشده' },
-  { value: 'delivered', label: 'تحویل‌شده' },
+  { value: 'active', label: 'فعال' },
+  { value: 'merged', label: 'ادغام‌شده' },
 ];
 
-function defaultFoundAt() {
-  const now = new Date();
-  const offset = now.getTimezoneOffset();
-  return new Date(now.getTime() - offset * 60_000).toISOString().slice(0, 16);
-}
+const itemTypeOptions: SelectFieldOption[] = [
+  { value: 'all', label: 'همه نوع‌ها' },
+  ...Object.entries(agentItemTypeLabels).map(([value, label]) => ({
+    value,
+    label,
+    icon: itemTypeMeta[value as ItemType]?.icon,
+  })),
+];
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const SEARCH_DEBOUNCE_MS = 300;
+const PAGE_SIZE = 10;
 
 export function FoundItemsPage() {
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [vehicleInput, setVehicleInput] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [itemTypeFilter, setItemTypeFilter] = useState<ItemType | 'all'>('all');
+  const [page, setPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
-  const [description, setDescription] = useState('');
-  const [location, setLocation] = useState('');
-  const [privateMarker, setPrivateMarker] = useState('');
-  const [itemType, setItemType] = useState<ItemType>('bag');
-  const [foundAt, setFoundAt] = useState(defaultFoundAt);
-  const [formError, setFormError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [createFoundItem, createState] = useCreateFoundItemMutation();
+  const [notice, setNotice] = useState<{ trackingCode: string } | null>(null);
+  const [debouncedSearch, setDebouncedSearchNow] = useDebouncedValue(
+    searchInput.trim(),
+    SEARCH_DEBOUNCE_MS,
+  );
+  const [appliedVehicleId, setAppliedVehicleId] = useState('');
 
-  const query = useGetFoundItemsQuery({
-    q: search.trim() || undefined,
+  const normalizedVehicle = vehicleInput.trim();
+  const vehicleInvalid =
+    normalizedVehicle !== '' && !UUID_PATTERN.test(normalizedVehicle);
+
+  function updateVehicleInput(value: string) {
+    setVehicleInput(value);
+    const trimmed = value.trim();
+    if (trimmed === '' || UUID_PATTERN.test(trimmed)) {
+      setAppliedVehicleId(trimmed);
+      setPage(1);
+    }
+  }
+
+  const query = useGetFoundReportsQuery({
+    q: debouncedSearch || undefined,
     status: statusFilter === 'all' ? undefined : statusFilter,
     item_type: itemTypeFilter === 'all' ? undefined : itemTypeFilter,
-    page: 1,
-    page_size: 100,
+    vehicle_id: appliedVehicleId || undefined,
+    page,
+    page_size: PAGE_SIZE,
   });
-  const items = query.data?.items ?? [];
+  const reports = query.data?.items ?? [];
+  const total = query.data?.total ?? reports.length;
+  const activePage = query.data?.page ?? page;
+  const activePageSize = query.data?.page_size ?? PAGE_SIZE;
+  const hasActiveFilters =
+    searchInput.trim() !== '' ||
+    normalizedVehicle !== '' ||
+    statusFilter !== 'all' ||
+    itemTypeFilter !== 'all';
 
-  async function handleCreate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (
-      !description.trim() ||
-      !location.trim() ||
-      !privateMarker.trim() ||
-      !foundAt
-    ) {
-      return;
-    }
-    setFormError('');
-    setNotice('');
-    try {
-      await createFoundItem({
-        vehicle_id: null,
-        item_type: itemType,
-        description: description.trim(),
-        location: location.trim(),
-        private_marker: privateMarker.trim(),
-        found_at: new Date(foundAt).toISOString(),
-      }).unwrap();
-      setDescription('');
-      setLocation('');
-      setPrivateMarker('');
-      setFoundAt(defaultFoundAt());
-      setShowForm(false);
-      setNotice('گزارش شیء پیداشده ثبت شد.');
-    } catch (caught) {
-      setFormError(getApiErrorMessage(caught));
-    }
+  function clearFilters() {
+    setSearchInput('');
+    setVehicleInput('');
+    setStatusFilter('all');
+    setItemTypeFilter('all');
+    setDebouncedSearchNow('');
+    setAppliedVehicleId('');
+    setPage(1);
+  }
+
+  function handleRegistered(trackingCode: string) {
+    setShowForm(false);
+    setPage(1);
+    setNotice({ trackingCode });
   }
 
   return (
     <section className="space-y-6" data-testid="agent-found-items-page">
       <PageHeader
         eyebrow="میز کار پشتیبانی"
-        title="اشیای پیداشده و گزارش‌ها"
-        description="گزارش رانندگان را ثبت، ویرایش و با پرونده‌های مسافران مقایسه کنید."
+        title="مدیریت اشیای پیداشده"
+        description="گزارش‌های رانندگان را جست‌وجو، فیلتر و بررسی کنید."
         actions={
-          <Button onClick={() => setShowForm((current) => !current)}>
-            {showForm ? (
-              <X size={17} aria-hidden="true" />
-            ) : (
-              <Plus size={17} aria-hidden="true" />
-            )}
-            <span className="mr-2">
-              {showForm ? 'بستن فرم' : 'ثبت شیء پیداشده'}
-            </span>
+          <Button onClick={() => setShowForm(true)}>
+            <Plus size={17} aria-hidden="true" />
+            <span className="mr-2">ثبت شیء پیداشده</span>
           </Button>
         }
       />
@@ -113,181 +124,225 @@ export function FoundItemsPage() {
           role="status"
           className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
         >
-          {notice}
+          <span>گزارش شیء پیداشده ثبت شد.</span>{' '}
+          <span>
+            کد رهگیری:{' '}
+            <bdi dir="ltr" className="font-mono font-semibold">
+              {notice.trackingCode}
+            </bdi>
+          </span>
         </div>
       )}
 
       {showForm && (
-        <Card className="p-4 sm:p-5">
-          <h2 className="mb-4 font-bold">ثبت گزارش شیء پیداشده</h2>
-          <form onSubmit={handleCreate} className="grid gap-3 md:grid-cols-2">
-            <label className="text-sm font-medium text-ink">
-              نوع وسیله
-              <select
-                value={itemType}
-                onChange={(event) =>
-                  setItemType(event.target.value as ItemType)
-                }
-                className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-              >
-                {Object.entries(agentItemTypeLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium text-ink">
-              محل پیدا شدن
-              <input
-                required
-                value={location}
-                onChange={(event) => setLocation(event.target.value)}
-                placeholder="برای نمونه: صندلی عقب"
-                className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-              />
-            </label>
-            <label className="text-sm font-medium text-ink md:col-span-2">
-              شرح وسیله و نشانه‌های قابل‌تشخیص
-              <textarea
-                required
-                rows={3}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="رنگ، اندازه، نوشته یا نشانه‌های ظاهری را بنویسید…"
-                className="mt-1.5 w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm leading-6 outline-none focus:border-brand"
-              />
-            </label>
-            <label className="text-sm font-medium text-ink">
-              نشانه خصوصی (فقط پشتیبانی)
-              <input
-                required
-                value={privateMarker}
-                onChange={(event) => setPrivateMarker(event.target.value)}
-                placeholder="نشانه‌ای که فقط کارشناس می‌بیند"
-                className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-              />
-            </label>
-            <label className="text-sm font-medium text-ink">
-              زمان پیدا شدن
-              <input
-                required
-                type="datetime-local"
-                value={foundAt}
-                onChange={(event) => setFoundAt(event.target.value)}
-                className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-              />
-            </label>
-            {formError && (
-              <p role="alert" className="text-sm text-red-700 md:col-span-2">
-                {formError}
-              </p>
-            )}
-            <div className="md:col-span-2">
-              <Button
-                type="submit"
-                disabled={
-                  createState.isLoading ||
-                  !description.trim() ||
-                  !location.trim() ||
-                  !privateMarker.trim()
-                }
-              >
-                {createState.isLoading ? (
-                  <LoaderCircle
-                    className="animate-spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <CheckCircle2 size={16} aria-hidden="true" />
-                )}
-                <span className="mr-2">ثبت گزارش</span>
-              </Button>
-            </div>
-          </form>
-        </Card>
+        <Modal
+          ariaLabel="ثبت گزارش شیء پیداشده"
+          onClose={() => setShowForm(false)}
+        >
+          <DriverReportForm onSuccess={handleRegistered} />
+        </Modal>
       )}
 
-      <Card className="p-4 sm:p-5">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(10rem,0.7fr)_minmax(10rem,0.7fr)]">
+      <Card className="p-4 sm:p-5" data-testid="found-items-filters">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(14rem,0.7fr)_minmax(10rem,0.7fr)_minmax(10rem,0.7fr)]">
           <label className="text-xs font-medium text-muted">
-            جست‌وجوی کد یا شرح وسیله
+            جست‌وجو بر اساس کد رهگیری یا شرح وسیله
             <span className="mt-1.5 flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
               <Search size={16} className="shrink-0" aria-hidden="true" />
               <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={searchInput}
+                onChange={(event) => {
+                  setSearchInput(event.target.value);
+                  setPage(1);
+                }}
                 aria-label="جست‌وجوی گزارش‌های اشیای پیداشده"
-                placeholder="کد گزارش یا شرح وسیله"
-                className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+                placeholder="کد رهگیری مانند F-123456 یا شرح وسیله"
+                dir="rtl"
+                className="min-w-0 flex-1 bg-transparent text-right text-sm outline-none"
               />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="پاک کردن جست‌وجو"
+                  onClick={() => {
+                    setSearchInput('');
+                    setDebouncedSearchNow('');
+                    setPage(1);
+                  }}
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-page hover:text-ink"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+            </span>
+            <span className="mt-1 block text-[11px] font-normal text-muted">
+              قالب کد رهگیری: F-123456
             </span>
           </label>
           <label className="text-xs font-medium text-muted">
-            وضعیت وسیله
-            <select
-              aria-label="فیلتر وضعیت وسیله"
-              value={statusFilter}
-              onChange={(event) =>
-                setStatusFilter(event.target.value as StatusFilter)
+            وسیله
+            <input
+              value={vehicleInput}
+              onChange={(event) => updateVehicleInput(event.target.value)}
+              aria-label="فیلتر بر اساس وسیله"
+              aria-invalid={vehicleInvalid}
+              aria-describedby={
+                vehicleInvalid ? 'vehicle-filter-error' : undefined
               }
-              className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-            >
-              {statusFilters.map((filter) => (
-                <option key={filter.value} value={filter.value}>
-                  {filter.label}
-                </option>
-              ))}
-            </select>
+              placeholder="UUID وسیله"
+              dir="rtl"
+              className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-right text-sm outline-none focus:border-brand"
+            />
+            {vehicleInvalid && (
+              <span
+                id="vehicle-filter-error"
+                role="alert"
+                className="mt-1 block text-[11px] font-normal text-red-700"
+              >
+                شناسه وسیله باید یک UUID معتبر باشد.
+              </span>
+            )}
+          </label>
+          <label className="text-xs font-medium text-muted">
+            وضعیت گزارش
+            <SelectField
+              className="mt-1.5"
+              ariaLabel="فیلتر وضعیت گزارش"
+              value={statusFilter}
+              options={statusFilters}
+              onChange={(value) => {
+                setStatusFilter(value as StatusFilter);
+                setPage(1);
+              }}
+            />
           </label>
           <label className="text-xs font-medium text-muted">
             نوع وسیله
-            <select
-              aria-label="فیلتر نوع وسیله"
+            <SelectField
+              className="mt-1.5"
+              ariaLabel="فیلتر نوع وسیله"
               value={itemTypeFilter}
-              onChange={(event) =>
-                setItemTypeFilter(event.target.value as ItemType | 'all')
-              }
-              className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand"
-            >
-              <option value="all">همه نوع‌ها</option>
-              {Object.entries(agentItemTypeLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              options={itemTypeOptions}
+              onChange={(value) => {
+                setItemTypeFilter(value as ItemType | 'all');
+                setPage(1);
+              }}
+            />
           </label>
         </div>
+        {hasActiveFilters && (
+          <div className="mt-3 flex justify-end border-t border-line/70 pt-3">
+            <Button
+              variant="secondary"
+              className="min-h-10 px-3 text-xs"
+              onClick={clearFilters}
+            >
+              <X size={14} aria-hidden="true" />
+              <span className="mr-1.5">پاک کردن جست‌وجو و فیلترها</span>
+            </Button>
+          </div>
+        )}
       </Card>
+
+      {query.isError && query.data && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+        >
+          <span>به‌روزرسانی فهرست گزارش‌ها ناموفق بود.</span>
+          <button
+            type="button"
+            className="underline disabled:opacity-60"
+            onClick={() => void query.refetch()}
+            disabled={query.isFetching}
+          >
+            تلاش دوباره
+          </button>
+        </div>
+      )}
 
       {query.isLoading ? (
         <Card className="p-4">
           <LoadingState label="در حال دریافت گزارش‌ها..." />
         </Card>
-      ) : query.isError ? (
+      ) : query.isError && !query.data ? (
         <ErrorState
           title="دریافت گزارش‌ها ناموفق بود"
           message={getApiErrorMessage(query.error)}
           onRetry={() => void query.refetch()}
           isRetrying={query.isFetching}
         />
-      ) : items.length === 0 ? (
+      ) : reports.length === 0 ? (
         <EmptyState
           title="گزارشی پیدا نشد"
-          description="عبارت جست‌وجو یا فیلترها را تغییر دهید و دوباره تلاش کنید."
+          description={
+            hasActiveFilters
+              ? 'عبارت جست‌وجو یا فیلترها را تغییر دهید و دوباره تلاش کنید.'
+              : 'هنوز گزارشی از رانندگان ثبت نشده است.'
+          }
+          action={
+            hasActiveFilters ? (
+              <Button variant="secondary" onClick={clearFilters}>
+                نمایش همه گزارش‌ها
+              </Button>
+            ) : (
+              <Button
+                onClick={() => setShowForm(true)}
+                className="min-h-12 px-5"
+              >
+                <Plus size={18} aria-hidden="true" />
+                <span className="mr-1.5">ثبت اولین گزارش</span>
+              </Button>
+            )
+          }
         />
       ) : (
-        <div className="grid gap-3" aria-label="گزارش‌های اشیای پیداشده">
-          {items.map((item) => (
-            <FoundItemCard key={item.id} item={item} />
-          ))}
-        </div>
+        <>
+          <div className="overflow-x-auto md:overflow-hidden md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
+            <table
+              aria-label="گزارش‌های رانندگان"
+              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:space-y-0"
+            >
+              <thead className="hidden md:table-header-group">
+                <tr className="bg-page/60">
+                  {[
+                    'کد رهگیری',
+                    'شرح',
+                    'نوع وسیله',
+                    'وضعیت گزارش',
+                    'وضعیت شیء',
+                    'محل پیدا شدن',
+                    'زمان پیدا شدن',
+                    'اقدامات',
+                  ].map((label) => (
+                    <th
+                      key={label}
+                      scope="col"
+                      className="border-b border-line px-3 py-3 text-xs font-semibold text-muted"
+                    >
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {reports.map((report) => (
+                <DriverReportCard key={report.id} report={report} />
+              ))}
+            </table>
+          </div>
+          <Pagination
+            page={activePage}
+            pageSize={activePageSize}
+            total={total}
+            onPageChange={setPage}
+            disabled={query.isFetching}
+          />
+        </>
       )}
       {query.isFetching && !query.isLoading && (
         <p className="text-xs text-muted">در حال به‌روزرسانی…</p>
       )}
-      <p className="sr-only">{items.length} گزارش نمایش داده شد.</p>
+      <p className="sr-only">{reports.length} گزارش نمایش داده شد.</p>
     </section>
   );
 }

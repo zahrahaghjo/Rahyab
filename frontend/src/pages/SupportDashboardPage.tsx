@@ -8,12 +8,15 @@ import {
 } from '../api/supportCasesApi';
 import { Card } from '../components/common/Card';
 import { PageHeader } from '../components/common/PageHeader';
+import { SelectField } from '../components/common/SelectField';
+import type { SelectFieldOption } from '../components/common/SelectField';
 import { AgentCaseQueue } from '../features/cases/components/AgentCaseQueue';
 import type { AgentQueue } from '../features/cases/components/AgentCaseQueue';
 import {
   agentItemTypeLabels,
   agentQueueLabels,
 } from '../features/cases/agentFixtures';
+import { itemTypeMeta } from '../features/cases/presentation';
 import type { ItemType } from '../features/cases/types';
 import { useRealtimeEvent, useRealtimeResync } from '../features/realtime';
 
@@ -30,6 +33,15 @@ const apiQueue: Record<AgentQueue, 'waiting' | 'mine' | 'closed'> = {
   assigned: 'mine',
   closed: 'closed',
 };
+
+const itemTypeFilterOptions: SelectFieldOption[] = [
+  { value: 'all', label: 'همه نوع‌ها' },
+  ...Object.entries(agentItemTypeLabels).map(([value, label]) => ({
+    value,
+    label,
+    icon: itemTypeMeta[value as ItemType]?.icon,
+  })),
+];
 
 export function SupportDashboardPage() {
   const [trackingSearch, setTrackingSearch] = useState('');
@@ -150,26 +162,17 @@ export function SupportDashboardPage() {
             </span>
           </label>
 
-          <label className="block">
+          <div>
             <span className="mb-1.5 block text-xs font-medium text-muted">
               نوع وسیله
             </span>
-            <select
+            <SelectField
               value={itemType}
-              onChange={(event) =>
-                setItemType(event.target.value as ItemType | 'all')
-              }
-              aria-label="فیلتر بر اساس نوع وسیله"
-              className="min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-            >
-              <option value="all">همه نوع‌ها</option>
-              {Object.entries(agentItemTypeLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={itemTypeFilterOptions}
+              ariaLabel="فیلتر بر اساس نوع وسیله"
+              onChange={(value) => setItemType(value as ItemType | 'all')}
+            />
+          </div>
         </div>
       </Card>
 

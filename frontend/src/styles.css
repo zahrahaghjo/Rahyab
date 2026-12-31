@@ -212,6 +212,209 @@ a {
   animation: float-card 7s ease-in-out infinite;
 }
 
+/* Persian date picker (react-multi-date-picker) themed to match RahYab. */
+.jalali-picker .rmdp-wrapper {
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: var(--color-surface);
+  box-shadow: 0 20px 45px -18px rgb(18 40 37 / 0.3);
+  font-family: var(--font-sans);
+}
+
+.jalali-picker .rmdp-calendar {
+  padding: 0.625rem;
+}
+
+.jalali-picker .rmdp-header {
+  margin: 0;
+  padding: 0 0 0.375rem;
+  font-size: 0.875rem;
+}
+
+.jalali-picker .rmdp-header-values {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.jalali-picker .rmdp-header-values span {
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.375rem;
+}
+
+.jalali-picker .rmdp-header-values span:hover {
+  background: var(--color-brand-tint);
+}
+
+.jalali-picker .rmdp-arrow-container {
+  width: 2rem;
+  height: 2rem;
+  margin: 0;
+  border-radius: 0.625rem;
+  background: var(--color-brand-soft);
+}
+
+.jalali-picker .rmdp-arrow-container:hover {
+  background: var(--color-brand);
+  box-shadow: none;
+}
+
+.jalali-picker .rmdp-arrow {
+  border-color: var(--color-brand);
+}
+
+.jalali-picker .rmdp-arrow-container:hover .rmdp-arrow {
+  border-color: #fff;
+}
+
+.jalali-picker .rmdp-arrow-container.disabled .rmdp-arrow {
+  border-color: var(--color-line);
+}
+
+.jalali-picker .rmdp-day-picker {
+  padding: 0.125rem 0 0;
+}
+
+.jalali-picker .rmdp-week-day {
+  width: 2.25rem;
+  height: 2rem;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.jalali-picker .rmdp-day {
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--color-ink);
+}
+
+.jalali-picker .rmdp-day span {
+  inset: 3px;
+  border-radius: 0.625rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.jalali-picker .rmdp-day.rmdp-today span {
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  font-weight: 700;
+}
+
+.jalali-picker .rmdp-day.rmdp-selected span:not(.highlight) {
+  background: var(--color-brand);
+  color: #fff;
+  box-shadow: 0 6px 14px -6px rgb(11 107 95 / 0.6);
+}
+
+.jalali-picker .rmdp-day.rmdp-deactive {
+  color: #b5c4c1;
+}
+
+.jalali-picker .rmdp-day.rmdp-deactive.rmdp-selected span {
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .jalali-picker .rmdp-day:not(.rmdp-disabled, .rmdp-day-hidden) span:hover {
+    background: var(--color-brand-tint);
+    color: var(--color-brand);
+  }
+
+  .jalali-picker .rmdp-day.rmdp-selected span:hover {
+    background: var(--color-brand-strong) !important;
+    color: #fff;
+  }
+}
+
+.jalali-picker .rmdp-time-picker {
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 0 !important;
+  margin: 0 0.625rem 0.625rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: var(--color-page);
+}
+
+.jalali-picker .rmdp-time-picker > div {
+  flex: 0 0 auto;
+  gap: 0;
+  margin: 0;
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-arrow-container {
+  width: 1.75rem;
+  height: 0.875rem;
+  margin: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-arrow-container:hover {
+  background: var(--color-brand-soft);
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-arrow {
+  width: 2px;
+  height: 2px;
+  margin-top: 0;
+  border-width: 0 1.5px 1.5px 0;
+  border-color: var(--color-muted);
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-up i {
+  margin-top: 4px;
+  transform: rotate(-135deg);
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-down i {
+  margin-top: 1px;
+  transform: rotate(45deg);
+}
+
+.jalali-picker .rmdp-time-picker .rmdp-arrow-container:hover .rmdp-arrow {
+  border-color: var(--color-brand);
+}
+
+.jalali-picker .rmdp-time-picker div input {
+  width: 2.5rem;
+  height: 1.875rem;
+  padding: 2px 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.jalali-picker .rmdp-time-picker div input:focus {
+  border-color: var(--color-brand);
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(11 107 95 / 0.1);
+}
+
+.jalali-picker .rmdp-time-picker .dvdr {
+  display: flex;
+  align-items: center;
+  height: 1.875rem;
+  margin: 0;
+  padding: 0 0.125rem;
+  color: var(--color-muted);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
 @keyframes svg-float {
   0%,
   100% {

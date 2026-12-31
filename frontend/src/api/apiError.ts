@@ -14,6 +14,7 @@ const messages: Record<string, string> = {
   CASE_CLOSED: 'این پرونده بسته شده است.',
   CASE_NOT_FOUND: 'این پرونده در دسترس حساب شما نیست.',
   CASE_ALREADY_RESERVED: 'برای این پرونده از قبل رزرو فعال وجود دارد.',
+  VEHICLE_NOT_FOUND: 'وسیله انتخاب‌شده پیدا نشد.',
   ITEM_ALREADY_RESERVED: 'این وسیله هم‌اکنون رزرو شده است.',
   RESERVATION_NOT_ACTIVE: 'رزرو فعال نیست.',
   RESERVATION_NOT_FOUND: 'رزرو پیدا نشد.',
@@ -56,6 +57,9 @@ export function getApiErrorMessage(
     typeof error === 'object' && error !== null
       ? (error as ApiErrorShape).status
       : undefined;
+  if (status === 'FETCH_ERROR' || status === 'TIMEOUT_ERROR') {
+    return 'ارتباط با سرور برقرار نشد. اتصال خود را بررسی کرده و دوباره تلاش کنید.';
+  }
   if (status === 401) return messages.UNAUTHORIZED;
   if (status === 403) return messages.FORBIDDEN;
   return fallback;

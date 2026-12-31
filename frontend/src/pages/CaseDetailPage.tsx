@@ -1,15 +1,19 @@
 import {
   CalendarClock,
   Headset,
+  LoaderCircle,
   Package,
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { useGetCaseByIdQuery } from '../api/casesApi';
+import { getApiErrorMessage } from '../api/apiError';
+import { useEscalateCaseMutation, useGetCaseByIdQuery } from '../api/casesApi';
 import { BackLink } from '../components/common/BackLink';
 import { Badge } from '../components/common/Badge';
+import { Button } from '../components/common/Button';
 import { buttonClassName } from '../components/common/buttonStyles';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
@@ -30,6 +34,27 @@ export function CaseDetailPage() {
     error,
     refetch,
   } = useGetCaseByIdQuery(caseId ?? '', { skip: !caseId });
+  const [escalateCase, escalateState] = useEscalateCaseMutation();
+  const escalateKey = useRef<string | null>(null);
+  const [escalateError, setEscalateError] = useState('');
+  const [escalateNotice, setEscalateNotice] = useState('');
+
+  async function handleEscalate() {
+    if (!caseId) return;
+    setEscalateError('');
+    setEscalateNotice('');
+    escalateKey.current ??= crypto.randomUUID();
+    try {
+      await escalateCase({
+        caseId,
+        idempotency_key: escalateKey.current,
+      }).unwrap();
+      escalateKey.current = null;
+      setEscalateNotice('پرونده به کارشناس پشتیبانی ارجاع شد.');
+    } catch (caught) {
+      setEscalateError(getApiErrorMessage(caught));
+    }
+  }
 
   if (!caseId) {
     return (
@@ -187,6 +212,51 @@ export function CaseDetailPage() {
               {caseItem.description}
             </p>
           </Card>
+
+          {caseItem.status === 'ai_handling' && (
+            <Card className="rise-in rise-delay-3 p-5">
+              <h2 className="text-sm font-bold text-ink">
+                نیاز به کارشناس دارید؟
+              </h2>
+              <p className="mt-2 text-xs leading-6 text-muted">
+                اگر پاسخ دستیار کافی نبود، پرونده را به کارشناس پشتیبانی ارجاع
+                دهید.
+              </p>
+              <Button
+                variant="secondary"
+                className="mt-3 w-full"
+                onClick={() => void handleEscalate()}
+                disabled={escalateState.isLoading}
+              >
+                {escalateState.isLoading ? (
+                  <LoaderCircle
+                    className="animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Headset aria-hidden="true" />
+                )}
+                <span className="mr-2">ارجاع به کارشناس پشتیبانی</span>
+              </Button>
+            </Card>
+          )}
+
+          {escalateNotice && (
+            <p
+              role="status"
+              className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900"
+            >
+              {escalateNotice}
+            </p>
+          )}
+          {escalateError && (
+            <p
+              role="alert"
+              className="rounded-xl bg-red-50 p-3 text-xs text-red-700"
+            >
+              {escalateError}
+            </p>
+          )}
         </aside>
 
         <Card className="rise-in rise-delay-2 flex min-h-[480px] flex-col overflow-hidden p-0">

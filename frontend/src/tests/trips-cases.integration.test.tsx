@@ -88,11 +88,14 @@ async function readJsonBody(input: RequestInfo | URL, init?: RequestInit) {
 function createServer(options?: {
   trips?: Trip[];
   cases?: CaseSummary[];
+  caseStatus?: CaseSummary['status'];
   failFirstCreate?: boolean;
 }) {
   const trips = options?.trips ?? [trip];
   const cases = options?.cases ?? [caseSummary];
   const createBodies: Record<string, unknown>[] = [];
+  const escalateBodies: Record<string, unknown>[] = [];
+  let caseStatus = options?.caseStatus ?? caseDetail.status;
   let failFirstCreate = options?.failFirstCreate ?? false;
   let createdCase: CaseSummary | null = null;
 
@@ -175,7 +178,14 @@ function createServer(options?: {
       }
 
       if (path === '/api/v1/cases/case-1' && method === 'GET') {
-        return jsonResponse(caseDetail);
+        return jsonResponse({ ...caseDetail, status: caseStatus });
+      }
+
+      if (path === '/api/v1/cases/case-1/escalate' && method === 'POST') {
+        const body = await readJsonBody(input, init);
+        escalateBodies.push(body);
+        caseStatus = 'waiting_agent';
+        return jsonResponse({ ...caseSummary, status: caseStatus });
       }
 
       if (path.endsWith('/messages') && method === 'GET') {
@@ -214,7 +224,7 @@ function createServer(options?: {
     },
   );
 
-  return { fetchMock, createBodies };
+  return { fetchMock, createBodies, escalateBodies };
 }
 
 function renderApp(
@@ -303,5 +313,35 @@ describe('Trips and Cases integration', () => {
     expect(text.indexOf('Earlier passenger message')).toBeLessThan(
       text.indexOf('Later assistant response'),
     );
+  });
+
+  it('escalates an AI-handled case to a support agent', async () => {
+    const server = createServer({ caseStatus: 'ai_handling' });
+    renderApp(['/cases/case-1'], server);
+
+    const escalateButton = await screen.findByRole('button', {
+      name: /ارجاع به کارشناس پشتیبانی/,
+    });
+    fireEvent.click(escalateButton);
+
+    expect(
+      await screen.findByText('پرونده به کارشناس پشتیبانی ارجاع شد.'),
+    ).not.toBeNull();
+    expect(server.escalateBodies).toHaveLength(1);
+    expect(server.escalateBodies[0].idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await screen.findByText('در انتظار پشتیبانی')).not.toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /ارجاع به کارشناس پشتیبانی/ }),
+    ).toBeNull();
+  });
+
+  it('does not offer escalation for cases already handled by an agent', async () => {
+    const server = createServer();
+    renderApp(['/cases/case-1'], server);
+
+    await screen.findByText('در حال پیگیری');
+    expect(
+      screen.queryByRole('button', { name: /ارجاع به کارشناس پشتیبانی/ }),
+    ).toBeNull();
   });
 });
