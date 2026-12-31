@@ -797,6 +797,38 @@ function createSupportServer(initialUser: AuthUser = agent) {
         return jsonResponse(owner.reservation, 201);
       }
 
+      if (path === '/api/v1/found-reports' && method === 'GET') {
+        const q = url.searchParams.get('q')?.toLocaleLowerCase() ?? '';
+        const status = url.searchParams.get('status');
+        const itemType = url.searchParams.get('item_type');
+        const vehicleId = url.searchParams.get('vehicle_id');
+        const reports = foundItems
+          .flatMap((item) =>
+            item.reports.map((report) => ({
+              ...report,
+              item_status: item.status,
+            })),
+          )
+          .filter((report) => {
+            const matchesSearch =
+              !q ||
+              report.description.toLocaleLowerCase().includes(q) ||
+              report.tracking_code.toLocaleLowerCase().includes(q);
+            const matchesStatus = !status || report.status === status;
+            const matchesType = !itemType || report.item_type === itemType;
+            const matchesVehicle =
+              !vehicleId || report.vehicle_id === vehicleId;
+            return (
+              matchesSearch && matchesStatus && matchesType && matchesVehicle
+            );
+          });
+        return jsonResponse({
+          items: reports,
+          total: reports.length,
+          page: 1,
+          page_size: 100,
+        });
+      }
       if (path === '/api/v1/found-items' && method === 'GET') {
         const q = url.searchParams.get('q')?.toLocaleLowerCase() ?? '';
         const status = url.searchParams.get('status');
@@ -1234,13 +1266,30 @@ describe('support agent panel integration', () => {
 
     fireEvent.change(search, { target: { value: '' } });
     fireEvent.change(
-      screen.getByRole('combobox', { name: 'فیلتر وضعیت وسیله' }),
-      { target: { value: 'free' } },
+      screen.getByRole('combobox', { name: 'فیلتر وضعیت گزارش' }),
+      { target: { value: 'merged' } },
     );
+    expect(await screen.findByText('گزارشی پیدا نشد')).not.toBeNull();
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'فیلتر وضعیت گزارش' }),
+      { target: { value: 'all' } },
+    );
+    expect(await screen.findByText(/پوشه آبی با چند برگه/)).not.toBeNull();
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'فیلتر نوع وسیله' }),
+      { target: { value: 'electronics' } },
+    );
+    expect(
+      (await screen.findAllByText(/هندزفری سفید داخل محفظه شارژ/)).length,
+    ).toBeGreaterThan(0);
     await waitFor(() =>
-      expect(screen.getAllByText('آزاد برای بررسی')).toHaveLength(3),
+      expect(screen.queryByText(/پوشه آبی با چند برگه/)).toBeNull(),
     );
-    expect(screen.queryByText('چتر تاشوی مشکی')).toBeNull();
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'فیلتر نوع وسیله' }),
+      { target: { value: 'all' } },
+    );
+    expect(await screen.findByText(/پوشه آبی با چند برگه/)).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /ثبت شیء پیداشده/ }));
     fireEvent.change(screen.getByRole('textbox', { name: /محل پیدا شدن/ }), {
@@ -1257,7 +1306,7 @@ describe('support agent panel integration', () => {
 
     expect(await screen.findByText('گزارش شیء پیداشده ثبت شد.')).not.toBeNull();
     expect(
-      screen.getAllByText('کیف پارچه‌ای سبز با یک نشان زرد').length,
+      (await screen.findAllByText('کیف پارچه‌ای سبز با یک نشان زرد')).length,
     ).toBeGreaterThan(0);
   });
 

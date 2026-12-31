@@ -26,16 +26,12 @@ function applyCaseRealtimeEvent(
   }
 }
 
-function matchesQueue(
-  caseItem: CaseSummary,
-  queue: CaseListParams['queue'],
-) {
+function matchesQueue(caseItem: CaseSummary, queue: CaseListParams['queue']) {
   if (!queue) return true;
   if (queue === 'waiting') {
     return (
       caseItem.assigned_operator === null &&
-      (caseItem.status === 'ai_handling' ||
-        caseItem.status === 'waiting_agent')
+      (caseItem.status === 'ai_handling' || caseItem.status === 'waiting_agent')
     );
   }
   if (queue === 'assigned') return caseItem.status === 'in_progress';
@@ -182,6 +178,20 @@ export const casesApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [{ type: 'Case', id: 'LIST' }],
     }),
+    escalateCase: builder.mutation<
+      CaseSummary,
+      { caseId: string; reason?: string; idempotency_key?: string }
+    >({
+      query: ({ caseId, ...body }) => ({
+        url: `/cases/${encodeURIComponent(caseId)}/escalate`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: (_result, _error, { caseId }) => [
+        { type: 'Case', id: caseId },
+        { type: 'Case', id: 'LIST' },
+      ],
+    }),
     getCaseMessages: builder.query<MessageListResponse, CaseMessagesParams>({
       query: ({ caseId, page = 1, page_size = 100 }) => ({
         url: `/cases/${caseId}/messages`,
@@ -230,6 +240,7 @@ export const {
   useGetCasesQuery,
   useGetCaseByIdQuery,
   useCreateCaseMutation,
+  useEscalateCaseMutation,
   useGetCaseMessagesQuery,
   useLazyGetCaseMessagesQuery,
 } = casesApi;

@@ -1,4 +1,9 @@
-import { LayoutDashboard, LogOut, PackageSearch, UserRound } from 'lucide-react';
+import {
+  LayoutDashboard,
+  LogOut,
+  PackageSearch,
+  UserRound,
+} from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
 import wordmark from '../../assets/rahyab-wordmark-ink.svg';
@@ -9,7 +14,7 @@ const navigation = [
   { to: '/agent', label: 'پیشخوان', icon: LayoutDashboard, end: true },
   {
     to: '/agent/found-items',
-    label: 'اشیای پیداشده',
+    label: 'مدیریت اشیای پیداشده',
     icon: PackageSearch,
     end: false,
   },
@@ -25,7 +30,12 @@ export function AgentLayout() {
   }
 
   return (
-    <div dir="rtl" lang="fa" data-testid="agent-layout" className="flex min-h-screen flex-col">
+    <div
+      dir="rtl"
+      lang="fa"
+      data-testid="agent-layout"
+      className="flex min-h-screen flex-col"
+    >
       <header className="sticky top-0 z-20 border-b border-line/70 bg-surface/90 backdrop-blur-xl">
         <div className="mx-auto flex min-h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 md:px-6">
           <NavLink
@@ -67,7 +77,11 @@ export function AgentLayout() {
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             {user && (
               <span className="hidden items-center gap-1.5 sm:inline-flex">
-                <UserRound size={15} className="text-muted" aria-hidden="true" />
+                <UserRound
+                  size={15}
+                  className="text-muted"
+                  aria-hidden="true"
+                />
                 <span dir="ltr" className="max-w-28 truncate text-xs text-ink">
                   <bdi>{user.username}</bdi>
                 </span>

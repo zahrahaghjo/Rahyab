@@ -124,11 +124,28 @@ async def test_search_filter_update_and_matching_explanation(
 
 
 async def test_passenger_cannot_read_support_found_items(
-    client: AsyncClient, accounts_and_trips: dict[str, UUID],
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
 ) -> None:
+    async with session_factory.begin() as session:
+        item = FoundItem(
+            item_type="bag",
+            description="Private clue item",
+            location="rear",
+            private_marker="Secret driver clue",
+            status="free",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add(item)
+        await session.flush()
+        item_id = item.id
     await _login(client, "passenger-a", "passenger-a-password")
     response = await client.get("/api/v1/found-items")
     assert response.status_code == 403
+    detail = await client.get(f"/api/v1/found-items/{item_id}")
+    assert detail.status_code == 403
+    assert "Secret driver clue" not in detail.text
 
 
 async def test_merge_preserves_codes_and_one_shared_reservation_state(

@@ -7,6 +7,8 @@ import type {
   FoundItemListResponse,
   FoundItemUpdateInput,
   FoundReport,
+  FoundReportListResponse,
+  FoundReportStatus,
   FoundReportUpdateInput,
   MergeReportsResponse,
   ReportMatchesResponse,
@@ -18,6 +20,20 @@ export interface FoundItemsParams {
   item_type?: string;
   page?: number;
   page_size?: number;
+}
+
+export interface FoundReportsParams {
+  q?: string;
+  status?: FoundReportStatus;
+  item_type?: string;
+  vehicle_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface ReportMatchesParams {
+  reportId: string;
+  version?: number;
 }
 
 export const foundItemsApi = baseApi.injectEndpoints({
@@ -38,6 +54,30 @@ export const foundItemsApi = baseApi.injectEndpoints({
               id: item.id,
             }))
           : []),
+      ],
+    }),
+    getFoundReports: builder.query<
+      FoundReportListResponse,
+      FoundReportsParams | void
+    >({
+      query: (params) => ({
+        url: '/found-reports',
+        params: params ?? { page: 1, page_size: 100 },
+      }),
+      providesTags: (result) => [
+        { type: 'FoundReport' as const, id: 'LIST' },
+        ...(result
+          ? result.items.map((report) => ({
+              type: 'FoundReport' as const,
+              id: report.id,
+            }))
+          : []),
+      ],
+    }),
+    getFoundItem: builder.query<FoundItem, string>({
+      query: (itemId) => `/found-items/${encodeURIComponent(itemId)}`,
+      providesTags: (_result, _error, itemId) => [
+        { type: 'FoundItem' as const, id: itemId },
       ],
     }),
     createFoundItem: builder.mutation<
@@ -62,6 +102,7 @@ export const foundItemsApi = baseApi.injectEndpoints({
       invalidatesTags: (_result, _error, { itemId }) => [
         { type: 'FoundItem' as const, id: 'LIST' },
         { type: 'FoundItem' as const, id: itemId },
+        { type: 'FoundReport' as const, id: 'LIST' },
       ],
     }),
     updateFoundReport: builder.mutation<
@@ -73,17 +114,34 @@ export const foundItemsApi = baseApi.injectEndpoints({
         method: 'PATCH',
         body,
       }),
-      invalidatesTags: [
-        { type: 'FoundItem', id: 'LIST' },
-        { type: 'FoundReport', id: 'LIST' },
-      ],
+      async onQueryStarted({ reportId }, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+        } catch {
+          return;
+        }
+        dispatch(
+          foundItemsApi.util.invalidateTags([
+            { type: 'FoundItem', id: 'LIST' },
+            { type: 'FoundReport', id: 'LIST' },
+            { type: 'FoundReport', id: reportId },
+            { type: 'FoundReport', id: `MATCHES-${reportId}` },
+          ]),
+        );
+      },
     }),
-    getReportMatches: builder.query<ReportMatchesResponse, string>({
-      query: (reportId) =>
-        `/found-reports/${encodeURIComponent(reportId)}/matches`,
-      providesTags: (_result, _error, reportId) => [
-        { type: 'FoundReport', id: `MATCHES-${reportId}` },
-      ],
+    getReportMatches: builder.query<
+      ReportMatchesResponse,
+      string | ReportMatchesParams
+    >({
+      query: (arg) => {
+        const reportId = typeof arg === 'string' ? arg : arg.reportId;
+        return `/found-reports/${encodeURIComponent(reportId)}/matches`;
+      },
+      providesTags: (_result, _error, arg) => {
+        const reportId = typeof arg === 'string' ? arg : arg.reportId;
+        return [{ type: 'FoundReport', id: `MATCHES-${reportId}` }];
+      },
     }),
     getReportDuplicates: builder.query<DuplicateCandidatesResponse, string>({
       query: (reportId) =>
@@ -108,6 +166,8 @@ export const foundItemsApi = baseApi.injectEndpoints({
 
 export const {
   useGetFoundItemsQuery,
+  useGetFoundReportsQuery,
+  useGetFoundItemQuery,
   useCreateFoundItemMutation,
   useUpdateFoundItemMutation,
   useUpdateFoundReportMutation,

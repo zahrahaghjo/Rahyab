@@ -42,6 +42,13 @@ export interface FoundItemListResponse {
   page_size: number;
 }
 
+export interface FoundReportListResponse {
+  items: FoundReport[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface FoundItemCreatedResponse {
   found_item_id: string;
   found_report: FoundReport;
