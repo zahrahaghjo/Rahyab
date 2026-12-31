@@ -1313,9 +1313,17 @@ describe('support agent panel integration', () => {
   it('shows explanation for possible case matches on found reports', async () => {
     renderApp('/agent/found-items', { user: agent });
 
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'نمایش جزئیات گزارش FI-284193',
+      }),
+    );
     expect(
       (await screen.findAllByText('پرونده‌های مشابه')).length,
     ).toBeGreaterThan(0);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'نمایش جزئیات نتیجه ۱' }),
+    );
     expect(
       await screen.findByText(/رنگ کوله‌پشتی و وجود دفترچه سبز/),
     ).not.toBeNull();

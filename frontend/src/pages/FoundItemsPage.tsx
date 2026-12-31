@@ -304,7 +304,7 @@ export function FoundItemsPage() {
               className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:space-y-0"
             >
               <thead className="hidden md:table-header-group">
-                <tr className="bg-page/60">
+                <tr className="bg-page/70">
                   {[
                     'کد رهگیری',
                     'شرح',
@@ -318,7 +318,7 @@ export function FoundItemsPage() {
                     <th
                       key={label}
                       scope="col"
-                      className="border-b border-line px-3 py-3 text-xs font-semibold text-muted"
+                      className="whitespace-nowrap border-b border-line px-4 py-3 text-right text-xs font-semibold text-muted"
                     >
                       {label}
                     </th>

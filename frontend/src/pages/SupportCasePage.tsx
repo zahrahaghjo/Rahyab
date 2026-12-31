@@ -7,7 +7,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+
+import { BackLink } from '../components/common/BackLink';
 
 import { getApiErrorCode, getApiErrorMessage } from '../api/apiError';
 import {
@@ -204,12 +206,7 @@ export function SupportCasePage() {
   if (caseQuery.isLoading && !caseItem) {
     return (
       <section className="space-y-4">
-        <Link
-          to="/agent"
-          className="inline-flex rounded-lg text-sm font-medium text-brand hover:text-brand-strong"
-        >
-          بازگشت به پیشخوان
-        </Link>
+        <BackLink to="/agent">بازگشت به پیشخوان</BackLink>
         <LoadingState label="در حال دریافت پرونده..." />
       </section>
     );
@@ -226,12 +223,7 @@ export function SupportCasePage() {
       status === 404 || getApiErrorCode(caseQuery.error) === 'CASE_NOT_FOUND';
     return (
       <section className="space-y-4">
-        <Link
-          to="/agent"
-          className="inline-flex rounded-lg text-sm font-medium text-brand hover:text-brand-strong"
-        >
-          بازگشت به پیشخوان
-        </Link>
+        <BackLink to="/agent">بازگشت به پیشخوان</BackLink>
         {missing ? (
           <EmptyState
             title="پرونده پیدا نشد"
@@ -336,34 +328,36 @@ export function SupportCasePage() {
 
   return (
     <section className="space-y-4" data-testid="agent-case-page">
-      <Link
-        to="/agent"
-        className="inline-flex rounded-lg text-sm font-medium text-brand hover:text-brand-strong focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
-      >
-        بازگشت به پیشخوان
-      </Link>
+      <BackLink to="/agent">بازگشت به پیشخوان</BackLink>
       <PageHeader
         eyebrow="پرونده پشتیبانی"
         title={caseItem.title}
-        description={`کد پیگیری ${caseItem.tracking_code} · مسافر ${caseItem.passenger.username}`}
+        titleAccessory={<Badge tone={status.tone}>{status.label}</Badge>}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>کد پیگیری</span>
+            <bdi dir="ltr" className="font-mono font-semibold text-brand">
+              {caseItem.tracking_code}
+            </bdi>
+            <span aria-hidden="true">·</span>
+            <span>مسافر {caseItem.passenger.username}</span>
+          </span>
+        }
         actions={
-          <>
-            <Badge tone={status.tone}>{status.label}</Badge>
-            {isClaimable && (
-              <Button
-                onClick={() => void handleClaim()}
-                disabled={claimState.isLoading}
-              >
-                {claimState.isLoading && (
-                  <LoaderCircle
-                    className="animate-spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                )}
-                ارجاع به من
-              </Button>
-            )}
-          </>
+          isClaimable ? (
+            <Button
+              onClick={() => void handleClaim()}
+              disabled={claimState.isLoading}
+            >
+              {claimState.isLoading && (
+                <LoaderCircle
+                  className="animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              )}
+              ارجاع به من
+            </Button>
+          ) : undefined
         }
       />
 
@@ -402,14 +396,11 @@ export function SupportCasePage() {
           className="order-2 flex min-h-[30rem] flex-col overflow-hidden xl:order-1 xl:col-start-1 xl:row-start-1 xl:h-full xl:min-h-0"
         >
           <header className="shrink-0 border-b border-line px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-bold text-ink">گفت‌وگوی عمومی با مسافر</h2>
-                <p className="mt-1 text-xs text-muted">
-                  پیام‌های این بخش برای مسافر قابل مشاهده هستند.
-                </p>
-              </div>
-              <Badge tone={status.tone}>{status.label}</Badge>
+            <div>
+              <h2 className="font-bold text-ink">گفت‌وگوی عمومی با مسافر</h2>
+              <p className="mt-1 text-xs text-muted">
+                پیام‌های این بخش برای مسافر قابل مشاهده هستند.
+              </p>
             </div>
             <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line/70 pt-3 text-xs text-muted">
               <div className="inline-flex items-center gap-1.5">

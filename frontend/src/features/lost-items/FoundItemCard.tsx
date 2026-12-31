@@ -13,8 +13,6 @@ import type { ReactNode } from 'react';
 
 import { getApiErrorMessage } from '../../api/apiError';
 import {
-  useLazyGetReportDuplicatesQuery,
-  useMergeReportsMutation,
   useUpdateFoundItemMutation,
   useUpdateFoundReportMutation,
 } from '../../api/foundItemsApi';
@@ -29,6 +27,8 @@ import { formatDateTime } from '../../utils/formatDate';
 import { agentItemTypeLabels } from '../cases/agentFixtures';
 import { itemTypeMeta } from '../cases/presentation';
 import { foundItemStatusLabels, foundItemStatusTones } from './agentFixtures';
+import { DuplicateReportMerger } from './DuplicateReportMerger';
+import { MergedReportHistory } from './MergedReportHistory';
 import { ReportComparison } from './ReportComparison';
 import type { FoundItem, FoundReport, FoundReportUpdateInput } from './types';
 import type { ItemType } from '../cases/types';
@@ -87,122 +87,6 @@ function validateReportEdit(values: ReportEditValues): ReportEditErrors {
     errors.foundAt = 'زمان پیدا شدن معتبر نیست.';
   }
   return errors;
-}
-
-function DuplicateMerger({ report }: { report: FoundReport }) {
-  const [loadDuplicates, duplicates] = useLazyGetReportDuplicatesQuery();
-  const [mergeReports, mergeState] = useMergeReportsMutation();
-  const [targetCode, setTargetCode] = useState('');
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-
-  async function handleMerge() {
-    if (!targetCode || !reason.trim()) return;
-    setError('');
-    setNotice('');
-    try {
-      const result = await mergeReports({
-        source_tracking_code: report.tracking_code,
-        target_tracking_code: targetCode,
-        reason: reason.trim(),
-      }).unwrap();
-      setNotice(
-        `گزارش‌ها در مورد ${result.canonical_tracking_code} ادغام شدند. کدها: ${result.tracking_codes.join('، ')}`,
-      );
-      setTargetCode('');
-      setReason('');
-      await loadDuplicates(report.id);
-    } catch (caught) {
-      setError(getApiErrorMessage(caught));
-    }
-  }
-
-  if (report.status !== 'active') {
-    return (
-      <p className="text-xs text-muted">
-        این گزارش در گزارش دیگری ادغام شده است.
-      </p>
-    );
-  }
-
-  return (
-    <div className="space-y-2">
-      <Button
-        variant="ghost"
-        className="min-h-9 px-2 text-xs"
-        disabled={duplicates.isFetching}
-        onClick={() => {
-          setError('');
-          void loadDuplicates(report.id);
-        }}
-      >
-        بررسی گزارش‌های تکراری
-      </Button>
-      {duplicates.isError && (
-        <p role="alert" className="text-xs text-red-700">
-          {getApiErrorMessage(duplicates.error)}
-        </p>
-      )}
-      {duplicates.data && (
-        <div className="space-y-2 rounded-xl border border-line bg-page/60 p-3">
-          {duplicates.data.candidates.length === 0 ? (
-            <p className="text-xs text-muted">گزارش تکراری پیدا نشد.</p>
-          ) : (
-            <>
-              <label className="block text-xs text-muted">
-                گزارش مقصد ادغام
-                <select
-                  aria-label={`گزارش مقصد برای ${report.tracking_code}`}
-                  value={targetCode}
-                  onChange={(event) => setTargetCode(event.target.value)}
-                  className="mt-1 min-h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink"
-                >
-                  <option value="">انتخاب گزارش</option>
-                  {duplicates.data.candidates.map((candidate) => (
-                    <option
-                      key={candidate.report.id}
-                      value={candidate.report.tracking_code}
-                    >
-                      {candidate.report.tracking_code} — امتیاز{' '}
-                      {candidate.score}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-xs text-muted">
-                دلیل ادغام (الزامی)
-                <textarea
-                  aria-label={`دلیل ادغام ${report.tracking_code}`}
-                  rows={2}
-                  value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink"
-                />
-              </label>
-              <Button
-                variant="secondary"
-                disabled={mergeState.isLoading || !targetCode || !reason.trim()}
-                onClick={() => void handleMerge()}
-              >
-                ادغام گزارش‌ها
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-      {notice && (
-        <p role="status" className="text-xs text-emerald-800">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-red-700">
-          {error}
-        </p>
-      )}
-    </div>
-  );
 }
 
 export function ReportRow({
@@ -328,61 +212,62 @@ export function ReportRow({
 
   return (
     <tbody className="block overflow-hidden rounded-2xl border border-line/80 bg-surface shadow-card md:table-row-group md:overflow-visible md:rounded-none md:border-0 md:bg-transparent md:shadow-none">
-      <tr className="block md:table-row">
-        <td className="block px-4 pb-1.5 pt-4 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top md:first:pt-3">
+      <tr className="block md:table-row md:transition-colors md:hover:bg-page/30">
+        <td className="block px-4 pb-1.5 pt-4 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
           <span
             className="whitespace-nowrap font-mono text-sm font-semibold text-brand md:text-[13px]"
             dir="ltr"
           >
             {report.tracking_code}
           </span>
-          {report.vehicle_id && (
-            <p className="mt-1 text-[11px] text-muted">
-              شناسه وسیله: <bdi dir="ltr">{report.vehicle_id}</bdi>
-            </p>
-          )}
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:min-w-[12rem] md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:w-[26%] md:min-w-[12rem] md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">شرح: </span>
-          <p className="text-sm leading-6 text-muted md:text-xs md:leading-5">
+          <p className="text-sm leading-6 text-ink md:text-[13px] md:leading-6">
             {report.description}
           </p>
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">نوع وسیله: </span>
-          <span className="text-ink">
+          <span className="inline-flex whitespace-nowrap rounded-lg bg-page px-2.5 py-1 text-xs font-medium text-ink">
             {agentItemTypeLabels[report.item_type] ?? report.item_type}
           </span>
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted md:hidden">وضعیت گزارش: </span>
-            <Badge tone={report.status === 'active' ? 'success' : 'neutral'}>
-              {report.status === 'active' ? 'فعال' : 'ادغام‌شده'}
-            </Badge>
-          </div>
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+          <span className="text-xs text-muted md:hidden">وضعیت گزارش:</span>
+          <Badge tone={report.status === 'active' ? 'success' : 'neutral'}>
+            {report.status === 'active' ? 'فعال' : 'ادغام‌شده'}
+          </Badge>
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted md:hidden">وضعیت شیء: </span>
-            <Badge tone={foundItemStatusTones[report.item_status]}>
-              {foundItemStatusLabels[report.item_status]}
-            </Badge>
-          </div>
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+          <span className="text-xs text-muted md:hidden">وضعیت شیء: </span>
+          <Badge tone={foundItemStatusTones[report.item_status]}>
+            {foundItemStatusLabels[report.item_status]}
+          </Badge>
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
-          <span className="inline-flex items-center gap-1.5 text-muted md:text-ink">
-            <MapPin size={13} aria-hidden="true" className="shrink-0" />
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+          <span className="text-xs text-muted md:hidden">محل پیدا شدن: </span>
+          <span className="inline-flex items-center gap-1.5 text-ink md:text-[13px]">
+            <MapPin
+              size={13}
+              aria-hidden="true"
+              className="shrink-0 text-muted"
+            />
             <span>{report.location}</span>
           </span>
         </td>
-        <td className="block px-4 py-1.5 md:table-cell md:border-b md:border-line/70 md:px-3 md:py-3 md:align-top">
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted md:text-ink">
-            <Clock3 size={13} aria-hidden="true" className="shrink-0" />
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+          <span className="text-xs text-muted md:hidden">زمان پیدا شدن: </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink md:text-[13px]">
+            <Clock3
+              size={13}
+              aria-hidden="true"
+              className="shrink-0 text-muted"
+            />
             <span>{formatDateTime(report.found_at)}</span>
           </span>
         </td>
-        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 md:table-cell md:border-b md:border-t-0 md:px-3 md:py-3 md:align-top">
+        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 align-top md:table-cell md:border-b md:border-t-0 md:border-line/70 md:px-4 md:py-4 md:text-right">
           <div className="flex items-center gap-1.5">
             <div className="group relative">
               <button
@@ -429,7 +314,7 @@ export function ReportRow({
         <tr className="block md:table-row">
           <td
             colSpan={8}
-            className="block px-4 pb-3 md:table-cell md:px-3 md:pb-3"
+            className="block px-4 pb-3 md:table-cell md:px-4 md:pb-4"
           >
             <p
               role="status"
@@ -455,11 +340,12 @@ export function ReportRow({
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5 sm:p-6">
               {detailsExtra}
+              <MergedReportHistory report={report} />
               <ReportComparison
                 report={report}
                 refreshVersion={matchesVersion}
               />
-              <DuplicateMerger report={report} />
+              <DuplicateReportMerger report={report} />
             </div>
           </Card>
         </Modal>
