@@ -201,9 +201,15 @@ After the Node 22 fix, the CI run for commit `1076cc2` completed successfully:
 - Frontend checks: success
 - Backend checks: success
 
-That run did not yet include the later secret-scan job, SHA pins, or localhost Postgres bind. Those changes need a new CI run after they are pushed.
-
 Before the security commit was pushed, `origin/develop` was merged into this branch. That merge brought in the SQL-input regression tests from pull request 36. Local Ruff and the secret filename check still passed after the merge.
+
+After the security and report commits were pushed, CI run [52959449176](https://github.com/zahrahaghjo/Rahyab/actions/runs/52959449176) completed successfully:
+
+- Secret filename check: success
+- Frontend checks: success
+- Backend checks: success
+
+The frontend format-check step still reported Prettier drift in 32 files. That step remains non-blocking, so the frontend job stayed green.
 
 CD was not executed on GitHub from this branch, because CD runs on `main`, version tags, or a manual dispatch.
 
@@ -235,7 +241,8 @@ Local backend checks used Python 3.13. GitHub CI uses Python 3.12. Local fronten
 - Frontend format check is non-blocking in GitHub CI.
 - `make backend-ci` uses whatever `python`, `ruff`, and `pytest` are on `PATH`. Activate `backend/.venv` first, or run the same commands with the venv binaries.
 - `make backend-ci` does not set `TEST_DATABASE_URL` by itself. Export it when Postgres-only tests must run locally.
-- GitHub-hosted CI was green for the Node 22 commit. Re-check Actions after later pushes.
+- GitHub-hosted CI was green for the security commit on pull request 34. Re-check Actions after later pushes.
+- The pinned `actions/checkout` v4 commit still emits a GitHub annotation that the action targets Node 20 and is being forced onto Node 24. The job itself succeeded.
 
 ## 8. File index
 
