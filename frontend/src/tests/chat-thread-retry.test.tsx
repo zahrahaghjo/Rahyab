@@ -217,8 +217,18 @@ function renderThread(server: ChatServer) {
   );
 }
 
+function generatedText(content: string) {
+  return (_: string, element: Element | null) =>
+    Boolean(
+      element?.classList.contains('text-generate') &&
+      element.textContent === content,
+    );
+}
+
 function messageItem(content: string) {
-  const item = screen.getByText(content).closest('li');
+  const item = (
+    screen.queryByText(content) ?? screen.getByText(generatedText(content))
+  ).closest('li');
   if (!item) throw new Error('Message item not found');
   return item;
 }
@@ -267,7 +277,7 @@ describe('ChatThread retry', () => {
     ]);
     renderThread(server);
 
-    await screen.findByText('Retryable assistant message');
+    await screen.findByText(generatedText('Retryable assistant message'));
     expect(
       screen.getAllByRole('button', { name: 'درخواست دوباره' }),
     ).toHaveLength(1);
@@ -337,12 +347,14 @@ describe('ChatThread retry', () => {
     );
     renderThread(server);
 
-    await screen.findByText('Partial answer');
+    await screen.findByText(generatedText('Partial answer'));
     fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
 
-    expect(await screen.findByText('Complete retried answer')).not.toBeNull();
+    expect(
+      await screen.findByText(generatedText('Complete retried answer')),
+    ).not.toBeNull();
     await waitFor(() =>
-      expect(screen.queryByText('Partial answer')).toBeNull(),
+      expect(screen.queryByText(generatedText('Partial answer'))).toBeNull(),
     );
     expect(server.retryRequests).toHaveLength(1);
     const [request] = server.retryRequests;
@@ -394,7 +406,7 @@ describe('ChatThread retry', () => {
     );
     renderThread(server);
 
-    await screen.findByText('Original partial answer');
+    await screen.findByText(generatedText('Original partial answer'));
     fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
 
     await waitFor(() =>
@@ -402,7 +414,9 @@ describe('ChatThread retry', () => {
         'وضعیت پاسخ را دوباره بررسی کنید.',
       ),
     );
-    expect(screen.getAllByText('Original partial answer')).toHaveLength(1);
+    expect(
+      screen.getAllByText(generatedText('Original partial answer')),
+    ).toHaveLength(1);
     expect(screen.getAllByText('Where is my bag?')).toHaveLength(1);
     expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(1);
     await waitFor(() =>
@@ -434,7 +448,7 @@ describe('ChatThread retry', () => {
     );
     renderThread(server);
 
-    await screen.findByText('Failed answer');
+    await screen.findByText(generatedText('Failed answer'));
     const retryButton = screen.getByRole('button', { name: 'درخواست دوباره' });
     fireEvent.click(retryButton);
     await waitFor(() => expect(server.retryRequests).toHaveLength(1));
@@ -491,13 +505,13 @@ describe('ChatThread retry', () => {
     );
     renderThread(server);
 
-    await screen.findByText('Old failed answer');
+    await screen.findByText(generatedText('Old failed answer'));
     fireEvent.click(screen.getByRole('button', { name: 'درخواست دوباره' }));
     await waitFor(() => expect(server.retryRequests).toHaveLength(1));
 
     activeStream?.send('message_start', { message_id: 'assistant-2' });
     activeStream?.send('text_delta', { text: 'Streaming retry attempt' });
-    await screen.findByText('Streaming retry attempt');
+    await screen.findByText(generatedText('Streaming retry attempt'));
     fireEvent.click(screen.getByRole('button', { name: 'توقف' }));
 
     await waitFor(() =>
@@ -506,7 +520,7 @@ describe('ChatThread retry', () => {
       ),
     );
     expect(server.retryRequests[0].signal?.aborted).toBe(true);
-    await screen.findByText('Tracked retry attempt');
+    await screen.findByText(generatedText('Tracked retry attempt'));
     const newRetryItem = messageItem('Tracked retry attempt');
     expect(
       within(newRetryItem).getByRole('button', { name: 'درخواست دوباره' }),
@@ -600,7 +614,7 @@ describe('ChatThread retry', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
 
-    await screen.findByText('Streamed reply');
+    await screen.findByText(generatedText('Streamed reply'));
     expect(server.streamRequests).toHaveLength(1);
     expect(server.streamRequests[0].path).toBe(streamPath);
     expect(server.streamRequests[0].method).toBe('POST');
@@ -614,7 +628,9 @@ describe('ChatThread retry', () => {
       String(server.streamRequests[0].body.client_message_id).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText('New passenger question')).toHaveLength(1);
-    expect(screen.getAllByText('Streamed reply')).toHaveLength(1);
+    expect(screen.getAllByText(generatedText('Streamed reply'))).toHaveLength(
+      1,
+    );
   });
 
   it('stops an active send stream', async () => {

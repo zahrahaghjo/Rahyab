@@ -303,7 +303,14 @@ describe('Trips and Cases integration', () => {
     renderApp(['/cases/case-1'], server);
 
     await screen.findByText('Earlier passenger message');
-    expect(screen.getByText('Later assistant response')).not.toBeNull();
+    expect(
+      screen.getByText((_, element) =>
+        Boolean(
+          element?.classList.contains('text-generate') &&
+          element.textContent === 'Later assistant response',
+        ),
+      ),
+    ).not.toBeNull();
     expect(screen.getByText('RY-123456')).not.toBeNull();
     expect(screen.getByText('در حال پیگیری')).not.toBeNull();
     expect(screen.getByText('agent-a')).not.toBeNull();
