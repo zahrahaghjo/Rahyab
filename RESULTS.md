@@ -4,12 +4,12 @@ This file is the delivery report required by the project brief. Fill it only wit
 
 ## Environment and commands
 
-- Python version: TODO
-- Node.js version: TODO
-- Database/version: TODO
-- Test command: TODO
-- Mock mode configuration: TODO
-- Seed/reset commands: TODO
+- Python version: 3.12.0
+- Node.js version: Not used for this backend security/load task
+- Database/version: PostgreSQL 16.16 in local Docker; tests used the separate `rahyab_test` database
+- Test commands: See “Security and local load checks” below; the full offline backend run is recorded separately
+- Mock mode configuration: `LLM_MODE=mock`; load checks did not exercise AI/SSE endpoints
+- Seed/reset commands: `alembic upgrade head`, then `python seed.py` against `rahyab_test`
 
 ## Acceptance scenarios
 
@@ -25,6 +25,29 @@ This file is the delivery report required by the project brief. Fill it only wit
 | Chat 2 | TODO | TODO | TODO | TODO | TODO |
 | Chat 3 | TODO | TODO | TODO | TODO | TODO |
 | Chat 4 | TODO | TODO | TODO | TODO | TODO |
+
+## Security and local load checks (2026-12-31)
+
+These checks ran against the local development API and a separate, seeded
+PostgreSQL database. The API was bound to `127.0.0.1` and stopped after load
+testing. Load requests were read-only GETs alternating between case and found-item
+lists; this is a local smoke/load check, not a production capacity benchmark.
+
+| Check | Setup/command | Actual result | Status |
+|---|---|---|---|
+| Offline backend suite | `pytest -q backend/tests -ra`, without `TEST_DATABASE_URL` | 193 passed, 16 skipped because PostgreSQL was not configured | Passed with skips |
+| PostgreSQL integration suite | `test_chat_postgres.py`, `test_reservations_postgres.py`, `test_summaries_postgres.py`, `test_summary_review.py` against `rahyab_test` | 59 passed, 0 skipped | Passed |
+| SQL-injection regressions | `pytest -q backend/tests/test_sql_injection_inputs.py -ra` | 2 passed; login and case/item/report search inputs treated SQL-like text as data; seeded row counts unchanged | Passed |
+| Load baseline | Local API, PostgreSQL 16.16, 50 requests / 5 workers | 50 HTTP 200, 0 failures; 142.38 req/s; median 26.5 ms; p95 97.1 ms; max 101.4 ms | Passed |
+| Elevated local load | Local API, PostgreSQL 16.16, 500 requests / 20 workers | 500 HTTP 200, 0 failures; 174.22 req/s; median 95.2 ms; p95 207.5 ms; max 351.3 ms | Passed |
+| Ruff | `ruff check backend/tests/test_sql_injection_inputs.py backend/scripts/load_smoke.py` | All checks passed | Passed |
+
+The initial PostgreSQL test attempt used a not-yet-created test database and
+failed during setup; no test data was written to the regular `rahyab` database.
+After creating and migrating `rahyab_test`, the PostgreSQL suite above passed.
+The first load attempt exposed proxy handling for loopback requests; the harness
+was changed to ignore ambient proxy settings and both recorded load profiles then
+completed successfully.
 
 ## Notes
 

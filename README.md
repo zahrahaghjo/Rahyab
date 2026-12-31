@@ -104,6 +104,19 @@ pytest
 
 Pytest discovers tests under `tests/`; `pyproject.toml` configures the backend import path and asyncio mode. Tests for database-dependent behavior must use the configured test database and must not point at a developer's data.
 
+Run the SQL-input regression checks explicitly with:
+
+```bash
+pytest backend/tests/test_sql_injection_inputs.py -q
+```
+
+For a small, read-only load smoke test against a locally running API, set
+`LOAD_TEST_USERNAME` and `LOAD_TEST_PASSWORD` to a disposable local test
+account, then run `python backend/scripts/load_smoke.py`. It is restricted to
+loopback HTTP hosts, sends only GET requests after login, and defaults to 50
+requests with at most five concurrent workers. It is not a production load test;
+do not point the server at a developer or production database.
+
 ## Migrations and seed data
 
 The Alembic revision chain builds the current schema; apply all revisions from `backend/` with:
