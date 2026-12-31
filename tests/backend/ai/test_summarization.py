@@ -15,7 +15,7 @@ from app.ai.exceptions import (
     AITimeoutError,
     ProviderFailure,
 )
-from app.ai.mock_provider import MockProvider
+from app.ai.mock_provider import MockProvider, SummaryMockProvider
 from app.ai.retry import RetryPolicy
 from app.ai.schemas import ConversationContext, ModelMessage, PublicMessage, SummaryResult
 from app.ai.summarization import SUMMARY_JSON_PROMPT, generate_summary
@@ -81,6 +81,27 @@ async def test_corrected_color_distinctive_strap_and_uncertain_location(updates)
     assert count_tokens(messages[0].content) == 101
     assert message_tokens(messages[0]) == 105
     assert conversation_tokens(messages) == 156
+
+
+@pytest.mark.parametrize("padding", [0, 120])
+async def test_offline_summary_applies_correction_and_asks_about_brand(padding):
+    context = snapshot(
+        "کیس مشکی هندزفری‌ام روی صندلی عقب جا مونده. یه بند پارچه‌ای کوتاه هم داره.",
+        *(["لطفاً پیگیری کنید."] * padding),
+        "عکسش رو پیدا کردم. رنگ کیس رو اشتباه گفتم، سرمه‌ایه.",
+    )
+    result = await run(context, SummaryMockProvider())
+    assert "بند پارچه‌ای" in result.item_specifications
+    assert "سرمه‌ای" in result.item_specifications and "مشکی" not in result.item_specifications
+    assert "برند" in result.missing_information and "برند" in result.suggested_question
+
+
+async def test_offline_summary_uncertain_mark_does_not_confirm_item():
+    context = snapshot("یه وسیله روی صندلی بود، دقیق یادم نیست چی بود، شاید بند داشت.")
+    result = await run(context, SummaryMockProvider())
+    assert "نوع وسیله" in result.missing_information
+    assert "شاید" in result.item_specifications
+    assert result.suggested_question.endswith("؟")
 
 
 async def test_sufficient_report_keeps_three_nonempty_fields():

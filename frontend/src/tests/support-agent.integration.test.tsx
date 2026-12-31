@@ -1155,6 +1155,8 @@ describe('support agent panel integration', () => {
       expect((spec as HTMLTextAreaElement).value).toContain('کوله‌پشتی'),
     );
 
+    expect(screen.getByDisplayValue('رنگ زیپ نامشخص است')).not.toBeNull();
+    expect(screen.getByDisplayValue('زیپ کوله چه رنگی بود؟')).not.toBeNull();
     fireEvent.change(spec, { target: { value: 'کوله مشکی با زیپ نقره‌ای' } });
     fireEvent.click(screen.getByRole('button', { name: /ذخیره خلاصه/ }));
     expect(await screen.findByText('خلاصه ذخیره شد.')).not.toBeNull();

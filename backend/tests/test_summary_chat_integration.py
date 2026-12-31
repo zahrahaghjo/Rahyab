@@ -134,7 +134,8 @@ async def test_passenger_stream_retry_and_assigned_summary(
     draft = await client.post(url)
     assert draft.status_code == 201
     assert draft.json()["source_message_count"] == 4
-    assert correction in draft.json()["item_specifications"]
-    assert report in draft.json()["item_specifications"]
+    facts = draft.json()["item_specifications"]
+    assert "سرمه‌ای" in facts and "مشکی" not in facts
+    assert "کیف" in facts and "صندلی عقب" in facts
     assert "private" not in draft.text and "other" not in draft.text
     assert (await client.get(url)).json() == draft.json()
