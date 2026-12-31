@@ -28,7 +28,7 @@ const baseSource: FoundReport = {
   tracking_code: 'F-710001',
   found_item_id: 'found-item-a',
   item_status: 'free',
-  vehicle_id: null,
+  vehicle_id: 'vehicle-1',
   item_type: 'electronics',
   description: 'کیس هندزفری با بند طوسی',
   location: 'زیر صندلی جلو',
@@ -42,7 +42,7 @@ const baseTarget: FoundReport = {
   tracking_code: 'F-820001',
   found_item_id: 'found-item-b',
   item_status: 'reserved',
-  vehicle_id: null,
+  vehicle_id: 'vehicle-1',
   item_type: 'electronics',
   description: 'کیس هندزفری با بند پارچه‌ای کوتاه',
   location: 'صندلی عقب',
@@ -56,7 +56,7 @@ const baseIndependent: FoundReport = {
   tracking_code: 'F-930001',
   found_item_id: 'found-item-c',
   item_status: 'free',
-  vehicle_id: null,
+  vehicle_id: 'vehicle-2',
   item_type: 'electronics',
   description: 'کیس مشکی خط‌دار ماشین دوم',
   location: 'صندلی عقب',
@@ -96,7 +96,7 @@ function foundItem(
 ) {
   return {
     id: item.id,
-    vehicle_id: null,
+    vehicle_id: 'vehicle-1',
     item_type: 'electronics',
     description: reports[0]?.description ?? 'کیس هندزفری',
     location: reports[0]?.location ?? 'صندلی عقب',
@@ -144,6 +144,13 @@ function createServer(options?: {
 
       if (path === '/api/v1/auth/me' && method === 'GET') {
         return jsonResponse(agent);
+      }
+
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: 'vehicle-1', model: 'سمند', plate_number: 'TEST-1' },
+          { id: 'vehicle-2', model: 'پژو', plate_number: 'TEST-2' },
+        ]);
       }
 
       if (path === '/api/v1/found-reports' && method === 'GET') {

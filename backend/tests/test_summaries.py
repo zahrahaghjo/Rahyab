@@ -81,6 +81,7 @@ async def api(session_factory, accounts_and_trips, monkeypatch):
                     for status in ("streaming", "failed", "cancelled")
                 ),
                 FoundItem(
+                    vehicle_id=accounts_and_trips["shared_vehicle_id"],
                     item_type="bag",
                     description="private",
                     location="private",

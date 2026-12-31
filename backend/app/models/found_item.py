@@ -24,10 +24,10 @@ class FoundItem(Base):
         default=uuid.uuid4,
     )
 
-    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("vehicles.id", ondelete="RESTRICT"),
-        nullable=True,
+        nullable=False,
         index=True,
     )
 

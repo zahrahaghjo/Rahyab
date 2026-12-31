@@ -12,6 +12,7 @@ import type {
   FoundReportUpdateInput,
   MergeReportsResponse,
   ReportMatchesResponse,
+  VehicleOption,
 } from '../features/lost-items/types';
 
 export interface FoundItemsParams {
@@ -38,6 +39,9 @@ export interface ReportMatchesParams {
 
 export const foundItemsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
+    getVehicles: builder.query<VehicleOption[], void>({
+      query: () => '/vehicles',
+    }),
     getFoundItems: builder.query<
       FoundItemListResponse,
       FoundItemsParams | void
@@ -162,6 +166,7 @@ export const foundItemsApi = baseApi.injectEndpoints({
 });
 
 export const {
+  useGetVehiclesQuery,
   useGetFoundItemsQuery,
   useGetFoundReportsQuery,
   useGetFoundItemQuery,

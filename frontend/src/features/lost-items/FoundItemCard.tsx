@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 
 import { getApiErrorMessage } from '../../api/apiError';
 import {
+  useGetVehiclesQuery,
   useUpdateFoundItemMutation,
   useUpdateFoundReportMutation,
 } from '../../api/foundItemsApi';
@@ -32,9 +33,6 @@ import { MergedReportHistory } from './MergedReportHistory';
 import { ReportComparison } from './ReportComparison';
 import type { FoundItem, FoundReport, FoundReportUpdateInput } from './types';
 import type { ItemType } from '../cases/types';
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface ReportEditValues {
   vehicleId: string;
@@ -56,7 +54,7 @@ const reportItemTypeOptions: SelectFieldOption[] = Object.entries(
 
 function reportEditValues(report: FoundReport): ReportEditValues {
   return {
-    vehicleId: report.vehicle_id ?? '',
+    vehicleId: report.vehicle_id,
     itemType: report.item_type,
     description: report.description,
     location: report.location,
@@ -67,8 +65,8 @@ function reportEditValues(report: FoundReport): ReportEditValues {
 function validateReportEdit(values: ReportEditValues): ReportEditErrors {
   const errors: ReportEditErrors = {};
   const vehicleId = values.vehicleId.trim();
-  if (vehicleId && !UUID_PATTERN.test(vehicleId)) {
-    errors.vehicleId = 'شناسه وسیله باید یک UUID معتبر باشد.';
+  if (!vehicleId) {
+    errors.vehicleId = 'وسیله نقلیه را انتخاب کنید.';
   }
   if (!(values.itemType in agentItemTypeLabels)) {
     errors.itemType = 'نوع وسیله را انتخاب کنید.';
@@ -99,6 +97,8 @@ export function ReportRow({
   onUpdated?: (report: FoundReport) => void;
 }) {
   const [updateReport] = useUpdateFoundReportMutation();
+  const { data: vehicles = [], isLoading: vehiclesLoading } =
+    useGetVehiclesQuery();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState<ReportEditValues>(() =>
@@ -156,13 +156,12 @@ export function ReportRow({
     const seq = ++requestSeq.current;
     try {
       const vehicleId = values.vehicleId.trim();
-      const nextVehicleId = vehicleId || null;
       const description = values.description.trim();
       const location = values.location.trim();
       const foundAtUnchanged = values.foundAt === report.found_at;
       const body: FoundReportUpdateInput = {};
-      if (nextVehicleId !== (report.vehicle_id ?? null)) {
-        body.vehicle_id = nextVehicleId;
+      if (vehicleId !== report.vehicle_id) {
+        body.vehicle_id = vehicleId;
       }
       if (values.itemType !== report.item_type) {
         body.item_type = values.itemType;
@@ -410,23 +409,20 @@ export function ReportRow({
                 {fieldError('itemType')}
               </label>
               <label className="text-sm font-medium text-ink">
-                شناسه وسیله (اختیاری)
-                <input
-                  aria-label={`شناسه وسیله گزارش ${report.tracking_code}`}
-                  aria-invalid={Boolean(validationErrors.vehicleId)}
-                  aria-describedby={
-                    validationErrors.vehicleId
-                      ? `report-${report.id}-edit-vehicleId-error`
-                      : undefined
-                  }
-                  dir="rtl"
-                  disabled={submitting}
+                وسیله نقلیه
+                <SelectField
+                  className="mt-1.5"
+                  ariaLabel={`وسیله نقلیه گزارش ${report.tracking_code}`}
+                  disabled={submitting || vehiclesLoading}
                   value={values.vehicleId}
-                  placeholder="UUID وسیله"
-                  onChange={(event) =>
-                    updateField('vehicleId', event.target.value)
-                  }
-                  className="mt-1.5 min-h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink outline-none transition-colors placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  options={[
+                    { value: '', label: 'انتخاب وسیله نقلیه' },
+                    ...vehicles.map((vehicle) => ({
+                      value: vehicle.id,
+                      label: `${vehicle.model} — ${vehicle.plate_number}`,
+                    })),
+                  ]}
+                  onChange={(value) => updateField('vehicleId', value)}
                 />
                 {fieldError('vehicleId')}
               </label>

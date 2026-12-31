@@ -56,7 +56,7 @@ These values differ from earlier contract drafts. Do not support both sets impli
 - Messages: `GET /cases/{case_id}/messages`, `POST /cases/{case_id}/messages`, `POST /cases/{case_id}/chat/stream`, `POST /cases/{case_id}/internal-notes`, `POST /cases/{case_id}/chat/retry`
 - Events: `GET /events/stream`
 - Summaries: `POST /cases/{case_id}/summary`, `PATCH /cases/{case_id}/summary`, `POST /cases/{case_id}/summary/review`
-- Found items/reports: `POST /found-items`, `GET /found-items`, `GET /found-items/{item_id}`, `PATCH /found-items/{item_id}`, `GET /cases/{case_id}/matches`, `POST /found-reports/merge`
+- Found items/reports: `GET /vehicles`, `POST /found-items`, `GET /found-items`, `GET /found-items/{item_id}`, `PATCH /found-items/{item_id}`, `GET /cases/{case_id}/matches`, `POST /found-reports/merge`
 - Reservations: `POST /reservations`, `GET /reservations/{reservation_id}`, `POST /reservations/{reservation_id}/cancel`, `POST /reservations/{reservation_id}/handover`
 
 Routes are proposed until implemented. API owners must specify exact Pydantic schemas, filters, status codes, and role permissions in the PR that adds each group.
@@ -95,7 +95,7 @@ Routes are proposed until implemented. API owners must specify exact Pydantic sc
 
 ### Found items and driver reports
 
-- These endpoints are available only to authenticated agents/admins. `POST /found-items` accepts `vehicle_id` (nullable), `item_type`, `description`, `location`, `private_marker`, and `found_at`. It creates a physical item and a separate active driver report with a unique `F-######` tracking code and returns both IDs.
+- Found-item/report endpoints are available only to authenticated agents/admins. `GET /vehicles` returns registered vehicles as `{id, model, plate_number}` for report entry. `POST /found-items` requires a valid `vehicle_id`, `item_type`, `description`, `location`, `private_marker`, and `found_at`; it creates a physical item and a separate active driver report with the same vehicle and a unique `F-######` tracking code, and returns both IDs. `PATCH /found-items/{item_id}` and `PATCH /found-reports/{report_id}` may change a vehicle, but may not clear it.
 - `GET /found-items` is paginated and supports `q` (description or tracking code), `item_type`, `vehicle_id`, and `status` filters. `GET /found-items/{item_id}` returns the item and its reports.
 - `PATCH /found-items/{item_id}` updates supplied item fields and synchronizes copied descriptive fields on its reports so searches and comparisons use current data.
 - `GET /found-reports` searches report tracking codes and descriptions and supports item-type, vehicle, and status filters. `PATCH /found-reports/{report_id}` updates that report without changing its tracking code or another report's details.

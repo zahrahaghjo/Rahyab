@@ -210,7 +210,7 @@ function createSupportServer(initialUser: AuthUser = agent) {
   };
   const foundItems = agentFoundItemFixtures.map((fixture, index) => ({
     id: `found-item-${index + 201}`,
-    vehicle_id: null,
+    vehicle_id: 'vehicle-1',
     item_type: fixture.item_type,
     description: fixture.description,
     location: fixture.location,
@@ -224,7 +224,7 @@ function createSupportServer(initialUser: AuthUser = agent) {
         tracking_code: fixture.report_code,
         found_item_id: `found-item-${index + 201}`,
         item_status: fixture.item_status,
-        vehicle_id: null,
+        vehicle_id: 'vehicle-1',
         item_type: fixture.item_type,
         description: fixture.description,
         location: fixture.location,
@@ -293,6 +293,20 @@ function createSupportServer(initialUser: AuthUser = agent) {
       if (path === '/api/v1/auth/me' && method === 'GET') {
         if (currentUser.role === 'passenger') return jsonResponse(currentUser);
         return jsonResponse(currentUser);
+      }
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          {
+            id: '11111111-2222-3333-4444-555555555555',
+            model: 'Volvo',
+            plate_number: 'TEST-1',
+          },
+          {
+            id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            model: 'Sedan',
+            plate_number: 'TEST-2',
+          },
+        ]);
       }
       if (path === '/api/v1/trips' && method === 'GET') {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
@@ -857,7 +871,7 @@ function createSupportServer(initialUser: AuthUser = agent) {
         const itemId = `found-item-created-${createdCount}`;
         const item = {
           id: itemId,
-          vehicle_id: null,
+          vehicle_id: 'vehicle-1',
           item_type: body.item_type as 'bag',
           description: String(body.description ?? ''),
           location: String(body.location ?? ''),
@@ -871,7 +885,7 @@ function createSupportServer(initialUser: AuthUser = agent) {
               tracking_code: `F-90000${createdCount}`,
               found_item_id: itemId,
               item_status: 'free' as const,
-              vehicle_id: null,
+              vehicle_id: 'vehicle-1',
               item_type: body.item_type as 'bag',
               description: String(body.description ?? ''),
               location: String(body.location ?? ''),
@@ -1292,6 +1306,10 @@ describe('support agent panel integration', () => {
     expect(await screen.findByText(/پوشه آبی با چند برگه/)).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /ثبت شیء پیداشده/ }));
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'وسیله نقلیه' }),
+      { target: { value: '11111111-2222-3333-4444-555555555555' } },
+    );
     fireEvent.change(screen.getByRole('textbox', { name: /محل پیدا شدن/ }), {
       target: { value: 'کنار صندلی جلو' },
     });

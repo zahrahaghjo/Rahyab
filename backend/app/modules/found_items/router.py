@@ -21,10 +21,16 @@ from app.modules.found_items.schemas import (
     MergeReportsResponse,
     DuplicateCandidatesResponse,
     ReportMatchesResponse,
+    VehicleOption,
 )
 
 Agent = Annotated[User, Depends(require_roles("agent", "admin"))]
 router = APIRouter(tags=["Found items"], responses={code: {"model": ErrorResponse} for code in (401, 403, 404, 409, 422)})
+
+
+@router.get("/vehicles", response_model=list[VehicleOption])
+async def list_vehicles(_: Agent, session: SessionDependency) -> list[VehicleOption]:
+    return await service.list_vehicles(session)
 
 
 @router.post("/found-items", response_model=FoundItemCreatedResponse, status_code=201)

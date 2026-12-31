@@ -59,7 +59,7 @@ def _item_out(item: FoundItem) -> FoundItemResponse:
 
 
 async def create(session: AsyncSession, body: FoundItemCreateRequest):
-    if body.vehicle_id and not await session.get(Vehicle, body.vehicle_id):
+    if not await session.get(Vehicle, body.vehicle_id):
         raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
     item = FoundItem(
         vehicle_id=body.vehicle_id, item_type=body.item_type,
@@ -77,6 +77,16 @@ async def create(session: AsyncSession, body: FoundItemCreateRequest):
     await session.commit()
     await session.refresh(report)
     return {"found_item_id": item.id, "found_report": {**report.__dict__, "item_status": item.status}}
+
+
+async def list_vehicles(session: AsyncSession):
+    rows = await session.scalars(
+        select(Vehicle).order_by(Vehicle.model, Vehicle.plate_number, Vehicle.id)
+    )
+    return [
+        {"id": vehicle.id, "model": vehicle.model, "plate_number": vehicle.plate_number}
+        for vehicle in rows
+    ]
 
 
 async def list_items(
@@ -150,7 +160,7 @@ async def update_report(
     if report is None:
         raise AppException(404, "FOUND_REPORT_NOT_FOUND", "Found report not found")
     changes = body.model_dump(exclude_unset=True)
-    if changes.get("vehicle_id") and not await session.get(Vehicle, changes["vehicle_id"]):
+    if "vehicle_id" in changes and not await session.get(Vehicle, changes["vehicle_id"]):
         raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
     for key, value in changes.items():
         setattr(report, key, value)
@@ -240,7 +250,7 @@ async def update(session: AsyncSession, item_id: UUID, body: FoundItemUpdateRequ
     if item is None:
         raise AppException(404, "FOUND_ITEM_NOT_FOUND", "Found item not found")
     changes = body.model_dump(exclude_unset=True)
-    if changes.get("vehicle_id") and not await session.get(Vehicle, changes["vehicle_id"]):
+    if "vehicle_id" in changes and not await session.get(Vehicle, changes["vehicle_id"]):
         raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
     for key, value in changes.items():
         setattr(item, key, value)

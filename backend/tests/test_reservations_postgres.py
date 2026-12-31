@@ -21,6 +21,7 @@ from app.models import (
     Message,
     RealtimeEvent,
     Reservation,
+    Trip,
     User,
 )
 from app.modules.auth.security import hash_password
@@ -64,6 +65,7 @@ async def login_as(client: AsyncClient, username: str, password: str) -> None:
 
 async def make_case_and_item(session_factory, agent_id: UUID, passenger_id: UUID, trip_id: UUID):
     async with session_factory.begin() as session:
+        trip = await session.get(Trip, trip_id)
         case = Case(
             passenger_id=passenger_id,
             trip_id=trip_id,
@@ -73,6 +75,7 @@ async def make_case_and_item(session_factory, agent_id: UUID, passenger_id: UUID
             status="in_progress",
         )
         item = FoundItem(
+            vehicle_id=trip.vehicle_id,
             item_type="electronics",
             description="Earbud case",
             location="Rear seat",
@@ -238,6 +241,7 @@ async def test_reserve_stores_active_source_report_id(
         report = FoundReport(
             tracking_code="F-730091",
             found_item_id=item_id,
+            vehicle_id=accounts_and_trips["shared_vehicle_id"],
             item_type="electronics",
             description="Earbud case",
             location="Rear seat",
@@ -313,6 +317,7 @@ async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
     )
     async with session_factory.begin() as session:
         target_item = FoundItem(
+            vehicle_id=accounts_and_trips["other_vehicle_id"],
             item_type="electronics",
             description="Earbud case",
             location="Front seat",
@@ -324,6 +329,7 @@ async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
         source_report = FoundReport(
             tracking_code="F-710091",
             found_item_id=source_item_id,
+            vehicle_id=accounts_and_trips["shared_vehicle_id"],
             item_type="electronics",
             description="Earbud case",
             location="Rear seat",
@@ -333,6 +339,7 @@ async def test_stale_item_id_resolves_to_canonical_item_after_report_merge(
         target_report = FoundReport(
             tracking_code="F-820091",
             found_item_id=target_item.id,
+            vehicle_id=target_item.vehicle_id,
             item_type="electronics",
             description="Earbud case",
             location="Front seat",

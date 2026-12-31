@@ -31,7 +31,7 @@ const initialReport: FoundReport = {
   tracking_code: 'F-123456',
   found_item_id: 'found-item-1',
   item_status: 'free',
-  vehicle_id: null,
+  vehicle_id: 'vehicle-1',
   item_type: 'bag',
   description: 'کوله‌پشتی مشکی',
   location: 'صندلی عقب',
@@ -115,6 +115,13 @@ function createServer(options?: {
         return jsonResponse(agent);
       }
 
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: 'vehicle-1', model: 'سمند', plate_number: 'TEST-1' },
+          { id: 'vehicle-2', model: 'پژو', plate_number: 'TEST-2' },
+        ]);
+      }
+
       if (path === '/api/v1/found-reports' && method === 'GET') {
         if (options?.failListAfterPatch && patchBodies.length > 0) {
           return jsonResponse(
@@ -181,7 +188,7 @@ function createServer(options?: {
         report = {
           ...report,
           ...('vehicle_id' in body
-            ? { vehicle_id: (body.vehicle_id as string | null) ?? null }
+            ? { vehicle_id: String(body.vehicle_id) }
             : {}),
           ...('item_type' in body
             ? { item_type: body.item_type as FoundReport['item_type'] }
@@ -342,9 +349,14 @@ describe('Driver report update and matching refresh', () => {
     fireEvent.change(screen.getByLabelText(/محل گزارش F-123456/), {
       target: { value: '' },
     });
-    fireEvent.change(screen.getByLabelText(/شناسه وسیله گزارش F-123456/), {
-      target: { value: 'not-a-uuid' },
-    });
+    fireEvent.change(
+      screen.getByRole('combobox', {
+        name: 'وسیله نقلیه گزارش F-123456',
+      }),
+      {
+        target: { value: '' },
+      },
+    );
     fireEvent.click(
       screen.getByRole('button', {
         name: 'پاک کردن زمان پیدا شدن گزارش F-123456',
@@ -355,7 +367,7 @@ describe('Driver report update and matching refresh', () => {
     expect(await screen.findByText('شرح گزارش را وارد کنید.')).not.toBeNull();
     expect(screen.getByText('محل گزارش را وارد کنید.')).not.toBeNull();
     expect(
-      screen.getByText('شناسه وسیله باید یک UUID معتبر باشد.'),
+      screen.getByText('وسیله نقلیه را انتخاب کنید.'),
     ).not.toBeNull();
     expect(screen.getByText('زمان پیدا شدن را وارد کنید.')).not.toBeNull();
     expect(server.patchBodies).toHaveLength(0);

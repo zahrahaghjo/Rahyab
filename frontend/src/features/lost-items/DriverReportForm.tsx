@@ -3,7 +3,10 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { getApiErrorMessage } from '../../api/apiError';
-import { useCreateFoundItemMutation } from '../../api/foundItemsApi';
+import {
+  useCreateFoundItemMutation,
+  useGetVehiclesQuery,
+} from '../../api/foundItemsApi';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
 import { JalaliDateTimePicker } from '../../components/common/JalaliDateTimePicker';
@@ -56,8 +59,10 @@ function initialValues(): FormValues {
 function validate(values: FormValues): FormErrors {
   const errors: FormErrors = {};
   const vehicleId = values.vehicleId.trim();
-  if (vehicleId && !UUID_PATTERN.test(vehicleId)) {
-    errors.vehicleId = 'شناسه وسیله باید یک UUID معتبر باشد.';
+  if (!vehicleId) {
+    errors.vehicleId = 'وسیله نقلیه را انتخاب کنید.';
+  } else if (!UUID_PATTERN.test(vehicleId)) {
+    errors.vehicleId = 'وسیله نقلیه انتخاب‌شده معتبر نیست.';
   }
   if (!(values.itemType in agentItemTypeLabels)) {
     errors.itemType = 'نوع وسیله را انتخاب کنید.';
@@ -88,6 +93,12 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const [createFoundItem] = useCreateFoundItemMutation();
+  const {
+    data: vehicles = [],
+    isLoading: vehiclesLoading,
+    isError: vehiclesError,
+    refetch: refetchVehicles,
+  } = useGetVehiclesQuery();
 
   function updateField<K extends keyof FormValues>(
     field: K,
@@ -116,7 +127,7 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
     try {
       const vehicleId = values.vehicleId.trim();
       const result = await createFoundItem({
-        vehicle_id: vehicleId || null,
+        vehicle_id: vehicleId,
         item_type: values.itemType,
         description: values.description.trim(),
         location: values.location.trim(),
@@ -149,7 +160,7 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
     <Card className="p-5 sm:p-6">
       <h2 className="mb-1 text-lg font-bold">ثبت گزارش شیء پیداشده</h2>
       <p className="mb-5 text-xs leading-5 text-muted">
-        همه فیلدها به‌جز شناسه وسیله الزامی هستند.
+        همه فیلدها، از جمله وسیله نقلیه، الزامی هستند.
       </p>
       <form
         onSubmit={handleCreate}
@@ -158,24 +169,46 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
         aria-busy={submitting}
         className="grid gap-x-4 gap-y-3.5 md:grid-cols-2"
       >
-        <label className="text-sm font-medium text-ink">
-          شناسه وسیله (اختیاری)
-          <input
-            autoFocus
+        <div className="text-sm font-medium text-ink">
+          <span id="report-vehicle-label">وسیله نقلیه</span>
+          <SelectField
+            className="mt-1.5"
+            ariaLabel="وسیله نقلیه"
             value={values.vehicleId}
-            disabled={submitting}
-            onChange={(event) => updateField('vehicleId', event.target.value)}
-            aria-invalid={Boolean(errors.vehicleId)}
-            aria-describedby={
-              errors.vehicleId ? 'report-vehicleId-error' : undefined
-            }
-            placeholder="UUID وسیله"
-            dir="rtl"
-            autoComplete="off"
-            className={fieldClass}
+            options={[
+              { value: '', label: 'انتخاب وسیله نقلیه' },
+              ...vehicles.map((vehicle) => ({
+                value: vehicle.id,
+                label: `${vehicle.model} — ${vehicle.plate_number}`,
+              })),
+            ]}
+            disabled={submitting || vehiclesLoading || vehiclesError || !vehicles.length}
+            onChange={(value) => updateField('vehicleId', value)}
           />
+          {vehiclesLoading && (
+            <span className="mt-1 block text-xs text-muted">
+              در حال دریافت فهرست خودروها...
+            </span>
+          )}
+          {vehiclesError && (
+            <span role="alert" className="mt-1 block text-xs text-red-700">
+              دریافت فهرست خودروها ناموفق بود.{' '}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void refetchVehicles()}
+              >
+                دوباره تلاش کنید
+              </button>
+            </span>
+          )}
+          {!vehiclesLoading && !vehiclesError && !vehicles.length && (
+            <span role="alert" className="mt-1 block text-xs text-red-700">
+              خودرویی ثبت نشده است؛ ابتدا خودرو را به سامانه اضافه کنید.
+            </span>
+          )}
           {fieldError('vehicleId')}
-        </label>
+        </div>
         <label className="text-sm font-medium text-ink">
           نوع وسیله
           <SelectField
