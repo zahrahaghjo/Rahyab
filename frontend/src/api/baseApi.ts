@@ -6,9 +6,10 @@ import type {
 } from '@reduxjs/toolkit/query';
 
 import { notifyUnauthorized } from '../features/auth/sessionEvents';
+import { resolveApiBaseUrl } from './apiBaseUrl';
 
 const rawBaseQuery = fetchBaseQuery({
-  baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1',
+  baseUrl: resolveApiBaseUrl(),
   credentials: 'include',
 });
 

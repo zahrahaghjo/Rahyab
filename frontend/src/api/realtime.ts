@@ -1,6 +1,7 @@
 import type { CaseStatus, CaseSummary, Operator } from '../features/cases/types';
 import type { CaseMessage } from '../features/chat/types';
 import { notifyUnauthorized } from '../features/auth/sessionEvents';
+import { resolveApiBaseUrl } from './apiBaseUrl';
 
 export type RealtimeEventType =
   | 'case.created'
@@ -56,8 +57,7 @@ interface ParsedFrame {
 
 export type RealtimeListener = (event: RealtimeEvent) => void;
 
-const DEFAULT_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1';
+const DEFAULT_BASE_URL = resolveApiBaseUrl();
 const DEFAULT_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 15_000;
 const MAX_SEEN_EVENT_IDS = 1_000;

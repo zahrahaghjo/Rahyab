@@ -42,6 +42,13 @@ async def test_login_sets_http_only_cookie_and_returns_safe_user(
     assert me_response.status_code == 200
     assert me_response.json() == body["user"]
 
+    loopback_response = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "passenger-a", "password": "passenger-a-password"},
+        headers={"Origin": "http://127.0.0.1:5173"},
+    )
+    assert loopback_response.status_code == 200
+
 
 async def test_login_rejects_incorrect_credentials(
     client: AsyncClient,

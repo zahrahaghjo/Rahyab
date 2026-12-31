@@ -2,7 +2,7 @@
 
 RahYab is a team project for managing passenger lost-item cases. Passengers report a missing item against a trip; support agents review the conversation and driver reports, reserve a matching physical item, and record handover. The key correctness requirement is that one physical item cannot be reserved for two cases.
 
-> **Current status (merge of `develop` into `feature/realtime-sync`):** the backend contains implemented auth, trips, passenger/support case and chat, AI summary, found-item/report/merge/match, reservation/handover, and transactional realtime events with authenticated SSE delivery. The support dashboard is wired to backend APIs (with short polling plus realtime refresh), and the seed includes the required demo accounts and cases. See the source and `docs/TEST_PLAN.md`; `RESULTS.md` remains the place for verified acceptance outcomes.
+> **Current status (`develop`):** the backend contains implemented auth, trips, passenger/support case and chat, AI summary, found-item/report/merge/match, reservation/handover, and transactional realtime events with authenticated SSE delivery. The support dashboard is wired to backend APIs (with short polling plus realtime refresh), and the seed includes the required demo accounts and cases. See the source and `docs/TEST_PLAN.md`; `RESULTS.md` remains the place for verified acceptance outcomes.
 
 ## Documentation
 
@@ -19,17 +19,28 @@ RahYab is a team project for managing passenger lost-item cases. Passengers repo
 - [`docs/CONCURRENCY_AND_IDEMPOTENCY.md`](docs/CONCURRENCY_AND_IDEMPOTENCY.md) — retry and concurrent-write rules
 - [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) — acceptance scenarios
 - [`RESULTS.md`](RESULTS.md) — delivery test report template; fill with actual results only
+- [`docs/CI_CD.md`](docs/CI_CD.md) — GitHub Actions CI, delivery ZIP, and local DevOps commands
+- [`docs/SECURITY.md`](docs/SECURITY.md) — repository, CI, database, and delivery security notes
+- [`docs/DEVOPS.md`](docs/DEVOPS.md) — full DevOps report: setup, CI/CD, packaging, security, and verified checks
 
 ## Technology
 
 - Frontend: React, TypeScript, Vite, Tailwind CSS, RTK Query
 - Backend: Python 3.12+, FastAPI, Pydantic, SQLAlchemy Async
 - Database: PostgreSQL 16, Alembic
-- Frontend runtime: Node.js 20+ and npm
+- Frontend runtime: Node.js 22+ and npm
 
 ## Local setup
 
-Requirements: Python 3.12+, Node.js 20+, npm, Docker Desktop.
+Requirements: Python 3.12+, Node.js 22+, npm, Docker Desktop.
+
+The fastest path is:
+
+```bash
+make bootstrap
+```
+
+That copies missing `.env` files from the examples and starts PostgreSQL. Then continue with backend migrate/seed and the two app processes below.
 
 1. From the repository root, copy `.env.example` to `.env`.
 2. Start PostgreSQL:
@@ -37,6 +48,8 @@ Requirements: Python 3.12+, Node.js 20+, npm, Docker Desktop.
    ```bash
    docker compose up -d db
    ```
+
+   PostgreSQL listens on `127.0.0.1:5432` only.
 
 3. Set up and start the backend:
 
@@ -81,28 +94,39 @@ Requirements: Python 3.12+, Node.js 20+, npm, Docker Desktop.
 
 Available URLs:
 
-- Frontend: http://localhost:5173
+- Frontend: http://localhost:5173 or http://127.0.0.1:5173
 - Backend health: http://localhost:8000/health
 - API health: http://localhost:8000/api/v1/health
 - FastAPI Swagger UI: http://localhost:8000/docs
+
+Open the frontend and API on the same loopback host. Local CORS allows both `localhost` and `127.0.0.1`.
 
 ## Backend development checks
 
 Install backend development tools from the repository root:
 
 ```bash
-pip install -r backend/requirements-dev.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
-Run Python linting, formatting checks, and the current offline tests from the repository root:
+Run Python linting, formatting checks, and tests from the repository root:
 
 ```bash
 ruff check backend tests
 ruff format --check backend/app/core tests
-pytest
+LLM_MODE=mock pytest -q tests backend/tests
 ```
 
-Pytest discovers tests under `tests/`; `pyproject.toml` configures the backend import path and asyncio mode. Tests for database-dependent behavior must use the configured test database and must not point at a developer's data.
+`pyproject.toml` configures the backend import path and asyncio mode. Keep `LLM_MODE=mock` for automated tests. Leave `TEST_DATABASE_URL` unset for the default SQLite/offline path. Set it only to an isolated disposable PostgreSQL database when you want the Postgres concurrency tests to run. Tests must not point at a developer's working data.
+
+Frontend checks, from `frontend/`:
+
+```bash
+npm run lint
+npm run format:check
+npm test
+npm run build
+```
 
 Run the SQL-input regression checks explicitly with:
 
@@ -144,6 +168,16 @@ Seed accounts:
 - Support agents: `agent-a` / `agent-a-password`, `agent-b` / `agent-b-password`
 
 The seed is idempotent. It resets account passwords and roles, and creates shared-vehicle trips at 19:24 and 19:51 UTC, one different-vehicle trip for each passenger, four independent passenger chats, one additional closed case, and one free driver report with a private marker.
+
+**Reset the local database** only when you intend to delete the Docker volume:
+
+```bash
+RESET_DB=1 make reset-db
+```
+
+That recreates PostgreSQL, applies migrations, and runs the seed.
+
+**Mock mode:** keep `LLM_MODE=mock` in `backend/.env`. Delivery, CI, and offline tests must not need a real model key.
 
 ## Architecture
 
@@ -206,7 +240,9 @@ See [`docs/CONCURRENCY_AND_IDEMPOTENCY.md`](docs/CONCURRENCY_AND_IDEMPOTENCY.md)
 
 ## Tests and final delivery
 
-The required acceptance scenarios and database assertions are listed in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md). The repository has backend and AI tests, but that alone does not establish that every brief acceptance scenario is implemented or passing. The required full seed workflow is not yet present. Add tests that issue overlapping requests for concurrency cases and verify persisted database state, not only HTTP responses.
+The required acceptance scenarios and database assertions are listed in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md). The repository has backend and AI tests, but that alone does not establish that every brief acceptance scenario is implemented or passing. `backend/seed.py` creates the demo accounts and required trips/cases; still verify that path from an empty database before delivery. Add tests that issue overlapping requests for concurrency cases and verify persisted database state, not only HTTP responses.
+
+GitHub Actions runs the frontend and backend checks on `main` and `develop`. Merges to `main` also build a delivery ZIP. See [`docs/CI_CD.md`](docs/CI_CD.md) and the full DevOps report in [`docs/DEVOPS.md`](docs/DEVOPS.md).
 
 Before final submission:
 
