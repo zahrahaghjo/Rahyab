@@ -26,6 +26,7 @@ When assignment changes to a support agent, invalidate or cancel the active assi
 - Scope reserve, cancel, handover, and close idempotency keys to the case and operation. A replay must validate the original actor and request data before returning the existing record.
 - A report/item alias resolves to the canonical item before checking/reserving; persist the canonical ID and return it. A reservation request racing a merge must either serialize against its locks or fail with a retryable conflict, never reserve an alias independently.
 - Merge locks both canonical items in stable ID order, checks active reservations, and commits aliases/history atomically. Reject if both sides have conflicting active reservations.
+- Cancellation, handover and closure lock the case, then the physical item, then the reservation. Merge also locks items before reservations. Refresh the locked rows and verify the reservation still references the locked item. If merge moved it, return `409 RESERVATION_STATE_CONFLICT` without applying the stale action. A retry resolves the current item.
 - A report merge is an explicit agent action with a required reason. Candidate detection is advisory only. The merge stores the source report's target, actor, reason, and timestamp; it never removes tracking codes.
 - A stale frontend page cannot bypass canonical resolution or uniqueness constraints.
 

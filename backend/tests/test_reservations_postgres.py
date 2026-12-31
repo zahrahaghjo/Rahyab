@@ -807,3 +807,224 @@ async def test_delivered_case_cannot_be_closed_again(
         assert reservation is not None and reservation.status == "delivered"
         assert case is not None and case.status == "closed"
         assert delivered_history == []
+
+
+@pytest_asyncio.fixture
+async def active_booking(client, session_factory, accounts_and_trips):
+    if session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Reservation recovery tests require isolated PostgreSQL")
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    result = await reserve_item(client, case_id, item_id)
+    assert result.status_code == 201
+    return case_id, item_id, UUID(result.json()["id"])
+
+
+@pytest.mark.parametrize("operation", ["handover", "cancel"])
+async def test_delayed_operation_rechecks_replaced_reservation(
+    client, session_factory, active_booking, monkeypatch, operation
+):
+    from app.modules.reservations import service
+
+    case_id, item_id, old_id = active_booking
+    endpoint = f"/api/v1/reservations/{old_id}"
+    body = {"idempotency_key": str(uuid4())}
+    if operation == "cancel":
+        body["reason"] = "Delayed request"
+    entered, resume = asyncio.Event(), asyncio.Event()
+    original = service._locked_case
+
+    async def pause_before_lock(*args, **kwargs):
+        entered.set()
+        await asyncio.wait_for(resume.wait(), timeout=10)
+        return await original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_locked_case", pause_before_lock)
+        pending = asyncio.create_task(client.post(f"{endpoint}/{operation}", json=body))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+    try:
+        cancelled = await client.post(
+            endpoint + "/cancel",
+            json={"reason": "Replace", "idempotency_key": str(uuid4())},
+        )
+        assert cancelled.status_code == 200
+        replacement = await reserve_item(client, case_id, item_id)
+        assert replacement.status_code == 201
+    finally:
+        resume.set()
+        late = await pending
+
+    assert late.status_code == 409
+    assert late.json()["error"]["code"] == "RESERVATION_NOT_ACTIVE"
+    async with session_factory() as fresh:
+        old = await fresh.get(Reservation, old_id)
+        assert old.status == "cancelled" and old.cancelled_reason == "Replace"
+        assert (await fresh.get(Reservation, UUID(replacement.json()["id"]))).status == "active"
+        assert (await fresh.get(FoundItem, item_id)).status == "reserved"
+        assert (await fresh.get(Case, case_id)).status == "in_progress"
+        assert (
+            len(
+                (
+                    await fresh.scalars(select(CaseHistory).where(CaseHistory.case_id == case_id))
+                ).all()
+            )
+            == 3
+        )
+        assert await fresh.scalar(select(Message).where(Message.case_id == case_id)) is None
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["rollback", "lost-response"])
+async def test_handover_commit_boundary(
+    client, session_factory, active_booking, monkeypatch, committed
+):
+    from app.modules.reservations import service
+
+    case_id, item_id, reservation_id = active_booking
+    endpoint = f"/api/v1/reservations/{reservation_id}/handover"
+    body = {"idempotency_key": str(uuid4())}
+    original_commit = service._commit
+
+    async def interrupt(session):
+        await session.flush()
+        assert (await session.get(FoundItem, item_id)).status == "delivered"
+        if committed:
+            await original_commit(session)
+        raise RuntimeError("Simulated interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_commit", interrupt)
+        with pytest.raises(RuntimeError, match="Simulated interruption"):
+            await client.post(endpoint, json=body)
+
+    # Discard pooled connections so the next read observes only durable writes.
+    await session_factory.kw["bind"].dispose()
+
+    async def check_state():
+        async with session_factory() as fresh:
+            item = await fresh.get(FoundItem, item_id)
+            reservation = await fresh.get(Reservation, reservation_id)
+            case = await fresh.get(Case, case_id)
+            assert item.status == ("delivered" if committed else "reserved")
+            assert reservation.status == ("delivered" if committed else "active")
+            assert case.status == ("closed" if committed else "in_progress")
+            history = await fresh.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+            messages = await fresh.scalars(
+                select(Message).where(
+                    Message.case_id == case_id,
+                    Message.visibility == "public",
+                )
+            )
+            assert len(history.all()) == len(messages.all()) == int(committed)
+
+    await check_state()
+    if committed:
+        replay = await client.post(endpoint, json=body)
+        assert replay.status_code == 200
+        assert replay.json()["reservation"]["id"] == str(reservation_id)
+        await check_state()
+
+
+@pytest.mark.parametrize("operation", ["cancel", "handover", "close"])
+async def test_merge_racing_reservation_change(
+    client, session_factory, active_booking, monkeypatch, operation
+):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    case_id, source_id, reservation_id = active_booking
+    async with session_factory.begin() as session:
+        target = FoundItem(
+            item_type="electronics",
+            description="Earbuds",
+            location="Seat",
+            private_marker="Sticker",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add(target)
+        await session.flush()
+        target_id = target.id
+        for code, item_id in [("F-710091", source_id), ("F-820091", target_id)]:
+            session.add(
+                FoundReport(
+                    tracking_code=code,
+                    found_item_id=item_id,
+                    item_type="electronics",
+                    description="Earbuds",
+                    location="Seat",
+                    found_at=target.found_at,
+                    status="active",
+                )
+            )
+
+    # Hold merge's item locks until the other request reaches its item lookup.
+    items_locked = asyncio.Event()
+    item_requested = asyncio.Event()
+    original_many = AsyncSession.scalars
+    original_one = AsyncSession.scalar
+
+    async def hold_items(self, statement, *args, **kwargs):
+        rows = await original_many(self, statement, *args, **kwargs)
+        if statement.column_descriptions[0]["entity"] is FoundItem:
+            items_locked.set()
+            await asyncio.wait_for(item_requested.wait(), 5)
+        return rows
+
+    async def signal_lookup(self, statement, *args, **kwargs):
+        if getattr(statement, "column_descriptions", [{}])[0].get("entity") is FoundItem:
+            item_requested.set()
+        return await original_one(self, statement, *args, **kwargs)
+
+    body = {"idempotency_key": str(uuid4())}
+    if operation != "handover":
+        body["reason"] = "Mismatch"
+
+    async def change():
+        await asyncio.wait_for(items_locked.wait(), 5)
+        if operation == "close":
+            return await client.patch(
+                f"/api/v1/cases/{case_id}/status", json={**body, "status": "closed"}
+            )
+        return await client.post(f"/api/v1/reservations/{reservation_id}/{operation}", json=body)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "scalars", hold_items)
+        patch.setattr(AsyncSession, "scalar", signal_lookup)
+        merged, changed = await asyncio.wait_for(
+            asyncio.gather(
+                client.post(
+                    "/api/v1/found-reports/merge",
+                    json={
+                        "source_tracking_code": "F-710091",
+                        "target_tracking_code": "F-820091",
+                        "reason": "Confirmed private clue",
+                    },
+                ),
+                change(),
+            ),
+            15,
+        )
+    assert merged.status_code == 200, merged.text
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["error"]["code"] == "RESERVATION_STATE_CONFLICT"
+    async with session_factory() as fresh:
+        reservation = await fresh.get(Reservation, reservation_id)
+        assert reservation.found_item_id == target_id and reservation.status == "active"
+        assert (await fresh.get(FoundItem, target_id)).status == "reserved"
+        assert (await fresh.get(Case, case_id)).status == "in_progress"
+        assert await fresh.scalar(select(Message).where(Message.case_id == case_id)) is None
+
+    retry = await change()
+    assert retry.status_code == 200, retry.text
+    async with session_factory() as fresh:
+        item = await fresh.get(FoundItem, target_id)
+        assert item.status == ("delivered" if operation == "handover" else "free")
