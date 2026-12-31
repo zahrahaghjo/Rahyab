@@ -266,6 +266,19 @@ async def get_reservation(
     return result
 
 
+async def _locked_reservation(
+    session: AsyncSession, reservation_id: UUID, case_id: UUID
+) -> Reservation | None:
+    # The pre-lock lookup may have cached an active reservation that another
+    # transaction cancelled or moved while we waited for the case lock.
+    return await session.scalar(
+        select(Reservation)
+        .where(Reservation.id == reservation_id, Reservation.case_id == case_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 async def cancel(
     session: AsyncSession,
     agent_id: UUID,
@@ -298,11 +311,7 @@ async def cancel(
             return reservation_response
 
         _ensure_active_case(case)
-        reservation = await session.scalar(
-            select(Reservation)
-            .where(Reservation.id == reservation_id, Reservation.case_id == case.id)
-            .with_for_update()
-        )
+        reservation = await _locked_reservation(session, reservation_id, case.id)
         if reservation is None:
             raise AppException(404, "RESERVATION_NOT_FOUND", "Reservation not found")
         if reservation.status != "active":
@@ -384,11 +393,7 @@ async def handover(
             return response
 
         _ensure_active_case(case)
-        reservation = await session.scalar(
-            select(Reservation)
-            .where(Reservation.id == reservation_id, Reservation.case_id == case.id)
-            .with_for_update()
-        )
+        reservation = await _locked_reservation(session, reservation_id, case.id)
         if reservation is None or reservation.status != "active":
             raise AppException(409, "RESERVATION_NOT_ACTIVE", "Only an active reservation can be delivered")
         item = await session.scalar(

@@ -807,3 +807,129 @@ async def test_delivered_case_cannot_be_closed_again(
         assert reservation is not None and reservation.status == "delivered"
         assert case is not None and case.status == "closed"
         assert delivered_history == []
+
+
+@pytest_asyncio.fixture
+async def active_booking(client, session_factory, accounts_and_trips):
+    if session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Reservation recovery tests require isolated PostgreSQL")
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    result = await reserve_item(client, case_id, item_id)
+    assert result.status_code == 201
+    return case_id, item_id, UUID(result.json()["id"])
+
+
+@pytest.mark.parametrize("operation", ["handover", "cancel"])
+async def test_delayed_operation_rechecks_replaced_reservation(
+    client, session_factory, active_booking, monkeypatch, operation
+):
+    from app.modules.reservations import service
+
+    case_id, item_id, old_id = active_booking
+    endpoint = f"/api/v1/reservations/{old_id}"
+    body = {"idempotency_key": str(uuid4())}
+    if operation == "cancel":
+        body["reason"] = "Delayed request"
+    entered, resume = asyncio.Event(), asyncio.Event()
+    original = service._locked_case
+
+    async def pause_before_lock(*args, **kwargs):
+        entered.set()
+        await asyncio.wait_for(resume.wait(), timeout=10)
+        return await original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_locked_case", pause_before_lock)
+        pending = asyncio.create_task(client.post(f"{endpoint}/{operation}", json=body))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+    try:
+        cancelled = await client.post(
+            endpoint + "/cancel",
+            json={"reason": "Replace", "idempotency_key": str(uuid4())},
+        )
+        assert cancelled.status_code == 200
+        replacement = await reserve_item(client, case_id, item_id)
+        assert replacement.status_code == 201
+    finally:
+        resume.set()
+        late = await pending
+
+    assert late.status_code == 409
+    assert late.json()["error"]["code"] == "RESERVATION_NOT_ACTIVE"
+    async with session_factory() as fresh:
+        old = await fresh.get(Reservation, old_id)
+        assert old.status == "cancelled" and old.cancelled_reason == "Replace"
+        assert (await fresh.get(Reservation, UUID(replacement.json()["id"]))).status == "active"
+        assert (await fresh.get(FoundItem, item_id)).status == "reserved"
+        assert (await fresh.get(Case, case_id)).status == "in_progress"
+        assert (
+            len(
+                (
+                    await fresh.scalars(select(CaseHistory).where(CaseHistory.case_id == case_id))
+                ).all()
+            )
+            == 3
+        )
+        assert await fresh.scalar(select(Message).where(Message.case_id == case_id)) is None
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["rollback", "lost-response"])
+async def test_handover_commit_boundary(
+    client, session_factory, active_booking, monkeypatch, committed
+):
+    from app.modules.reservations import service
+
+    case_id, item_id, reservation_id = active_booking
+    endpoint = f"/api/v1/reservations/{reservation_id}/handover"
+    body = {"idempotency_key": str(uuid4())}
+    original_commit = service._commit
+
+    async def interrupt(session):
+        await session.flush()
+        assert (await session.get(FoundItem, item_id)).status == "delivered"
+        if committed:
+            await original_commit(session)
+        raise RuntimeError("Simulated interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_commit", interrupt)
+        with pytest.raises(RuntimeError, match="Simulated interruption"):
+            await client.post(endpoint, json=body)
+
+    # Discard pooled connections so the next read observes only durable writes.
+    await session_factory.kw["bind"].dispose()
+
+    async def check_state():
+        async with session_factory() as fresh:
+            item = await fresh.get(FoundItem, item_id)
+            reservation = await fresh.get(Reservation, reservation_id)
+            case = await fresh.get(Case, case_id)
+            assert item.status == ("delivered" if committed else "reserved")
+            assert reservation.status == ("delivered" if committed else "active")
+            assert case.status == ("closed" if committed else "in_progress")
+            history = await fresh.scalars(
+                select(CaseHistory).where(
+                    CaseHistory.case_id == case_id,
+                    CaseHistory.event_type == "reservation_delivered",
+                )
+            )
+            messages = await fresh.scalars(
+                select(Message).where(
+                    Message.case_id == case_id,
+                    Message.visibility == "public",
+                )
+            )
+            assert len(history.all()) == len(messages.all()) == int(committed)
+
+    await check_state()
+    if committed:
+        replay = await client.post(endpoint, json=body)
+        assert replay.status_code == 200
+        assert replay.json()["reservation"]["id"] == str(reservation_id)
+        await check_state()
