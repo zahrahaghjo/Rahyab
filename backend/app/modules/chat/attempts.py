@@ -88,9 +88,23 @@ async def _prepare(
             expire(existing)
             return Run(existing, passenger, version)
         if not retry:
-            raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
-        expire(source)
-        if source.stream_status not in ("cancelled", "failed"):
+            # Case creation persists the report before the browser opens SSE.
+            if not case.client_message_id or case.client_message_id != source.client_message_id:
+                raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
+            later = await session.scalar(
+                select(Message.id)
+                .where(
+                    Message.case_id == case_id,
+                    Message.visibility == "public",
+                    Message.id != source.id,
+                )
+                .limit(1)
+            )
+            if later is not None:
+                raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
+        else:
+            expire(source)
+        if retry and source.stream_status not in ("cancelled", "failed"):
             raise AppException(409, "NOT_RETRYABLE", "Only interrupted responses can be retried")
 
     if not ai_owned(case):

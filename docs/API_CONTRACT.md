@@ -149,6 +149,9 @@ Retry once the service is available.
   Admins have read-only access to this endpoint group.
 - POST `/cases/{case_id}/chat/stream` with
   `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
+  After case creation, start the first reply with the saved description and
+  its original client_message_id. Only the sole initial public report may start
+  its first attempt this way. Opening history alone never starts generation.
   Reuse the UUID for a transport retry. A fresh UUID creates another question.
   A duplicate replays the original response or reports its incomplete status
   without invoking generation. Stop with AbortController, then refresh history.

@@ -7,7 +7,7 @@ import {
   Send,
   UserRound,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
@@ -23,6 +23,7 @@ import type { CaseMessage } from './types';
 
 interface ChatThreadProps {
   caseId: string;
+  initialMessageId?: string;
 }
 
 const senderLabels = {
@@ -32,7 +33,7 @@ const senderLabels = {
   system: 'سامانه',
 };
 
-export function ChatThread({ caseId }: ChatThreadProps) {
+export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
   const api = useMemo(() => chatApi(caseId), [caseId]);
   const [messages, setMessages] = useState<CaseMessage[]>([]);
@@ -95,7 +96,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
     };
   }, [caseId, fetchPage, refreshToken]);
 
-  function upsertAssistant(id: string, nextContent: string) {
+  const upsertAssistant = useCallback((id: string, nextContent: string) => {
     setMessages((current) => {
       const existing = current.find((item) => item.id === id);
       const assistantMessage: CaseMessage = {
@@ -109,7 +110,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       };
       return mergeMessages(current, [assistantMessage]);
     });
-  }
+  }, []);
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,11 +118,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
     if (!content || sending || controller.current) return;
 
     const clientMessageId = crypto.randomUUID();
-    const abortController = new AbortController();
-    controller.current = abortController;
     setDraft('');
-    setSendError('');
-    setSending(true);
     setMessages((current) =>
       mergeMessages(current, [
         {
@@ -136,24 +133,52 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       ]),
     );
 
-    try {
-      await api.stream(
-        { content, client_message_id: clientMessageId },
-        abortController.signal,
-        upsertAssistant,
-      );
-    } catch (error) {
-      setSendError(
-        abortController.signal.aborted
-          ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
-      );
-    } finally {
-      if (controller.current === abortController) controller.current = null;
-      setSending(false);
-      setRefreshToken((value) => value + 1);
-    }
+    await streamQuestion(content, clientMessageId);
   }
+
+  const streamQuestion = useCallback(
+    async (content: string, clientMessageId: string) => {
+      const abortController = new AbortController();
+      controller.current = abortController;
+      setSendError('');
+      setSending(true);
+      try {
+        await api.stream(
+          { content, client_message_id: clientMessageId },
+          abortController.signal,
+          upsertAssistant,
+        );
+      } catch (error) {
+        setSendError(
+          abortController.signal.aborted
+            ? 'پاسخ را متوقف کردید.'
+            : (error as Error).message,
+        );
+      } finally {
+        if (controller.current === abortController) controller.current = null;
+        setSending(false);
+        setRefreshToken((value) => value + 1);
+      }
+    },
+    [api, upsertAssistant],
+  );
+
+  const initialStarted = useRef(false);
+  useEffect(() => {
+    const report = messages[0];
+    if (
+      !initialMessageId ||
+      initialStarted.current ||
+      loading ||
+      controller.current ||
+      messages.length !== 1 ||
+      report?.role !== 'passenger' ||
+      report.client_message_id !== initialMessageId
+    )
+      return;
+    initialStarted.current = true;
+    void streamQuestion(report.content, initialMessageId);
+  }, [initialMessageId, loading, messages, streamQuestion]);
 
   async function handleRetry(message: CaseMessage) {
     if (
