@@ -266,17 +266,30 @@ async def get_reservation(
     return result
 
 
-async def _locked_reservation(
-    session: AsyncSession, reservation_id: UUID, case_id: UUID
-) -> Reservation | None:
-    # The pre-lock lookup may have cached an active reservation that another
-    # transaction cancelled or moved while we waited for the case lock.
-    return await session.scalar(
-        select(Reservation)
-        .where(Reservation.id == reservation_id, Reservation.case_id == case_id)
+async def _lock_active_reservation(
+    session: AsyncSession, candidate: Reservation
+) -> tuple[Reservation, FoundItem]:
+    # The caller holds the case lock. Match report merge's item-before-reservation
+    # order, then recheck both status and identity after any lock wait.
+    item = await session.scalar(
+        select(FoundItem)
+        .where(FoundItem.id == candidate.found_item_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    reservation = await session.scalar(
+        select(Reservation)
+        .where(Reservation.id == candidate.id, Reservation.case_id == candidate.case_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if reservation is None:
+        raise AppException(404, "RESERVATION_NOT_FOUND", "Reservation not found")
+    if reservation.status != "active":
+        raise AppException(409, "RESERVATION_NOT_ACTIVE", "Reservation is not active")
+    if item is None or item.id != reservation.found_item_id or item.status != "reserved":
+        raise AppException(409, "RESERVATION_STATE_CONFLICT", "Item reservation state is invalid")
+    return reservation, item
 
 
 async def cancel(
@@ -311,16 +324,7 @@ async def cancel(
             return reservation_response
 
         _ensure_active_case(case)
-        reservation = await _locked_reservation(session, reservation_id, case.id)
-        if reservation is None:
-            raise AppException(404, "RESERVATION_NOT_FOUND", "Reservation not found")
-        if reservation.status != "active":
-            raise AppException(409, "RESERVATION_NOT_ACTIVE", "Reservation is not active")
-        item = await session.scalar(
-            select(FoundItem).where(FoundItem.id == reservation.found_item_id).with_for_update()
-        )
-        if item is None or item.status != "reserved":
-            raise AppException(409, "RESERVATION_STATE_CONFLICT", "Item reservation state is invalid")
+        reservation, item = await _lock_active_reservation(session, reservation)
 
         reservation.status = "cancelled"
         reservation.cancelled_reason = reason
@@ -393,14 +397,7 @@ async def handover(
             return response
 
         _ensure_active_case(case)
-        reservation = await _locked_reservation(session, reservation_id, case.id)
-        if reservation is None or reservation.status != "active":
-            raise AppException(409, "RESERVATION_NOT_ACTIVE", "Only an active reservation can be delivered")
-        item = await session.scalar(
-            select(FoundItem).where(FoundItem.id == reservation.found_item_id).with_for_update()
-        )
-        if item is None or item.status != "reserved":
-            raise AppException(409, "RESERVATION_STATE_CONFLICT", "Item reservation state is invalid")
+        reservation, item = await _lock_active_reservation(session, reservation)
 
         reservation.status = "delivered"
         reservation.delivered_at = datetime.now(timezone.utc)
@@ -547,18 +544,9 @@ async def close_case_without_handover(
         reservation = await session.scalar(
             select(Reservation)
             .where(Reservation.case_id == case_id, Reservation.status == "active")
-            .with_for_update()
         )
         if reservation is not None:
-            item = await session.scalar(
-                select(FoundItem).where(FoundItem.id == reservation.found_item_id).with_for_update()
-            )
-            if item is None or item.status != "reserved":
-                raise AppException(
-                    409,
-                    "RESERVATION_STATE_CONFLICT",
-                    "Item reservation state is invalid",
-                )
+            reservation, item = await _lock_active_reservation(session, reservation)
             reservation.status = "cancelled"
             reservation.cancelled_reason = reason
             reservation.cancelled_at = datetime.now(timezone.utc)

@@ -59,3 +59,9 @@ completed successfully.
 - Ran `python -B -m pytest -p no:cacheprovider --tb=short -q -ra backend/tests tests/backend` with mock AI and an isolated PostgreSQL 14.2 TEST_DATABASE_URL. The suite includes SQLite fixtures. All 581 tests passed in 108.22 seconds.
 - Before the fix both delayed operations returned 200 after cancellation and replacement. Both now return 409 RESERVATION_NOT_ACTIVE and leave the replacement active.
 - A09 and A10 in `backend/tests/test_reservations_postgres.py` discard pooled connections before verifying rollback or committed state and replay. An additional isolated run restarted the temporary PostgreSQL instance before those checks. All four new cases passed. The committed tests never restart a shared database.
+
+### Report merge and reservation lock ordering
+
+- PostgreSQL 14.2 detected deadlocks before the fix in all three forced races between report merge and cancellation, handover or case closure.
+- After aligning the lock order, all three tests passed. Each verified a 409 conflict, preserved active reservation on the canonical item, and successful retry with the same key.
+- Full backend rerun with the same isolated setup above: 584 passed, 0 skipped in 107.96 seconds. Ruff passed on both changed Python files.

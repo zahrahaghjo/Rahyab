@@ -933,3 +933,98 @@ async def test_handover_commit_boundary(
         assert replay.status_code == 200
         assert replay.json()["reservation"]["id"] == str(reservation_id)
         await check_state()
+
+
+@pytest.mark.parametrize("operation", ["cancel", "handover", "close"])
+async def test_merge_racing_reservation_change(
+    client, session_factory, active_booking, monkeypatch, operation
+):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    case_id, source_id, reservation_id = active_booking
+    async with session_factory.begin() as session:
+        target = FoundItem(
+            item_type="electronics",
+            description="Earbuds",
+            location="Seat",
+            private_marker="Sticker",
+            found_at=datetime.now(timezone.utc),
+        )
+        session.add(target)
+        await session.flush()
+        target_id = target.id
+        for code, item_id in [("F-710091", source_id), ("F-820091", target_id)]:
+            session.add(
+                FoundReport(
+                    tracking_code=code,
+                    found_item_id=item_id,
+                    item_type="electronics",
+                    description="Earbuds",
+                    location="Seat",
+                    found_at=target.found_at,
+                    status="active",
+                )
+            )
+
+    # Hold merge's item locks until the other request reaches its item lookup.
+    items_locked = asyncio.Event()
+    item_requested = asyncio.Event()
+    original_many = AsyncSession.scalars
+    original_one = AsyncSession.scalar
+
+    async def hold_items(self, statement, *args, **kwargs):
+        rows = await original_many(self, statement, *args, **kwargs)
+        if statement.column_descriptions[0]["entity"] is FoundItem:
+            items_locked.set()
+            await asyncio.wait_for(item_requested.wait(), 5)
+        return rows
+
+    async def signal_lookup(self, statement, *args, **kwargs):
+        if getattr(statement, "column_descriptions", [{}])[0].get("entity") is FoundItem:
+            item_requested.set()
+        return await original_one(self, statement, *args, **kwargs)
+
+    body = {"idempotency_key": str(uuid4())}
+    if operation != "handover":
+        body["reason"] = "Mismatch"
+
+    async def change():
+        await asyncio.wait_for(items_locked.wait(), 5)
+        if operation == "close":
+            return await client.patch(
+                f"/api/v1/cases/{case_id}/status", json={**body, "status": "closed"}
+            )
+        return await client.post(f"/api/v1/reservations/{reservation_id}/{operation}", json=body)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "scalars", hold_items)
+        patch.setattr(AsyncSession, "scalar", signal_lookup)
+        merged, changed = await asyncio.wait_for(
+            asyncio.gather(
+                client.post(
+                    "/api/v1/found-reports/merge",
+                    json={
+                        "source_tracking_code": "F-710091",
+                        "target_tracking_code": "F-820091",
+                        "reason": "Confirmed private clue",
+                    },
+                ),
+                change(),
+            ),
+            15,
+        )
+    assert merged.status_code == 200, merged.text
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["error"]["code"] == "RESERVATION_STATE_CONFLICT"
+    async with session_factory() as fresh:
+        reservation = await fresh.get(Reservation, reservation_id)
+        assert reservation.found_item_id == target_id and reservation.status == "active"
+        assert (await fresh.get(FoundItem, target_id)).status == "reserved"
+        assert (await fresh.get(Case, case_id)).status == "in_progress"
+        assert await fresh.scalar(select(Message).where(Message.case_id == case_id)) is None
+
+    retry = await change()
+    assert retry.status_code == 200, retry.text
+    async with session_factory() as fresh:
+        item = await fresh.get(FoundItem, target_id)
+        assert item.status == ("delivered" if operation == "handover" else "free")
