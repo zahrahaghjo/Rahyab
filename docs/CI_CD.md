@@ -8,7 +8,7 @@ Workflow: `.github/workflows/ci.yml`
 
 Runs on pushes and pull requests targeting `main` or `develop`.
 
-Frontend job, Node 20:
+Frontend job, Node 22:
 
 - `npm ci`
 - `npm run lint`
@@ -35,7 +35,7 @@ Workflow: `.github/workflows/cd.yml`
 
 Runs on pushes to `main`, tags such as `v1.0.0`, or a manual GitHub run.
 
-CD builds the frontend, checks that backend packages install, then writes `dist-release/rahyab-release.zip` and uploads it as the `rahyab-release` artifact.
+CD uses Node 22 and Python 3.12. It builds the frontend, checks that backend packages install, then writes `dist-release/rahyab-release.zip` and uploads it as the `rahyab-release` artifact.
 
 The ZIP keeps source, migrations, seed, tests, example env files, README, and RESULTS. It excludes `.env`, virtualenvs, `node_modules`, and local caches.
 

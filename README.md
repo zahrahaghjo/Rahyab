@@ -26,11 +26,11 @@ RahYab is a team project for managing passenger lost-item cases. Passengers repo
 - Frontend: React, TypeScript, Vite, Tailwind CSS, RTK Query
 - Backend: Python 3.12+, FastAPI, Pydantic, SQLAlchemy Async
 - Database: PostgreSQL 16, Alembic
-- Frontend runtime: Node.js 20+ and npm
+- Frontend runtime: Node.js 22+ and npm
 
 ## Local setup
 
-Requirements: Python 3.12+, Node.js 20+, npm, Docker Desktop.
+Requirements: Python 3.12+, Node.js 22+, npm, Docker Desktop.
 
 The fastest path is:
 
