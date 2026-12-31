@@ -226,6 +226,14 @@ async function openDetails(trackingCode = 'F-123456') {
   });
 }
 
+async function toggleResult(index: number) {
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: `نمایش جزئیات نتیجه ${index.toLocaleString('fa-IR')}`,
+    }),
+  );
+}
+
 describe('Item comparison UI', () => {
   it('compares a driver report with one passenger case including trip and vehicle details', async () => {
     const server = createServer({
@@ -254,6 +262,7 @@ describe('Item comparison UI', () => {
     expect(screen.getByText('صندلی عقب')).not.toBeNull();
 
     expect(await within(comparison).findByText('RY-482913')).not.toBeNull();
+    await toggleResult(1);
     expect(
       await within(comparison).findByText(
         /کوله‌پشتی مشکی با دفترچه سبز داخل آن/,
@@ -336,8 +345,20 @@ describe('Item comparison UI', () => {
     expect(within(list).getByText('RY-111111')).not.toBeNull();
     expect(within(list).getByText('RY-222222')).not.toBeNull();
     expect(within(list).getByText(/علی ر\./)).not.toBeNull();
+    expect(await within(list).queryByText(/پژو 207/)).toBeNull();
+    const firstToggle = within(list).getByRole('button', {
+      name: 'نمایش جزئیات نتیجه ۱',
+    });
+    expect(firstToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(firstToggle);
+    expect(
+      within(list)
+        .getByRole('button', { name: 'بستن جزئیات نتیجه ۱' })
+        .getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(await within(list).findByText(/سمند/)).not.toBeNull();
+    await toggleResult(2);
     expect(await within(list).findByText(/پژو 207/)).not.toBeNull();
-    expect(within(list).getByText(/سمند/)).not.toBeNull();
   });
 
   it('shows similar descriptions with different trip times and vehicles', async () => {
@@ -379,6 +400,8 @@ describe('Item comparison UI', () => {
     });
     renderPage(server);
     await openDetails();
+    await toggleResult(1);
+    await toggleResult(2);
 
     expect(
       await screen.findByText(
@@ -464,6 +487,8 @@ describe('Item comparison UI', () => {
     });
     renderPage(server);
     await openDetails();
+    await toggleResult(1);
+    await toggleResult(2);
 
     const fallbacks = await screen.findAllByText(
       'توضیح تطابق از سوی سرویس تطبیق ارائه نشده است.',
@@ -499,6 +524,7 @@ describe('Item comparison UI', () => {
     await openDetails();
 
     expect(await screen.findByText('RY-482913')).not.toBeNull();
+    await toggleResult(1);
     expect(
       await screen.findByText(/دریافت جزئیات پرونده مسافر ناموفق بود/),
     ).not.toBeNull();

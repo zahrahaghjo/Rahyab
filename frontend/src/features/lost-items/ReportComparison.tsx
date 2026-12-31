@@ -1,4 +1,11 @@
-import { CheckCircle2, Clock3, Package, UserRound } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Package,
+  UserRound,
+} from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useGetReportMatchesQuery } from '../../api/foundItemsApi';
@@ -24,8 +31,11 @@ function PassengerMatchCard({
   match: ReportCaseMatch;
   report: FoundReport;
 }) {
+  const [open, setOpen] = useState(false);
   const caseQuery = useGetAgentCaseQuery(match.case_id);
   const detail = caseQuery.data;
+  const panelId = `match-details-${report.id}-${match.case_id}`;
+  const resultNumber = (index + 1).toLocaleString('fa-IR');
   const reasons = Array.isArray(match.reasons)
     ? match.reasons.filter(
         (reason) =>
@@ -49,11 +59,11 @@ function PassengerMatchCard({
       : null;
 
   return (
-    <li className="rounded-xl border border-line border-r-4 border-r-brand/50 bg-surface p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+    <li className="overflow-hidden rounded-xl border border-line border-r-4 border-r-brand/50 bg-surface">
+      <div className="flex items-start justify-between gap-2 p-3">
+        <div className="min-w-0 flex-1">
           <p className="mb-1 text-[11px] font-semibold text-muted">
-            نتیجه {(index + 1).toLocaleString('fa-IR')}
+            نتیجه {resultNumber}
           </p>
           <Link
             to={`/agent/cases/${match.case_id}`}
@@ -69,125 +79,150 @@ function PassengerMatchCard({
             <span>امتیاز تطابق: {match.score}</span>
           </p>
         </div>
-        <Badge tone={status.tone}>{status.label}</Badge>
-      </div>
-
-      <div className="mt-3 grid gap-2 text-xs leading-5 sm:grid-cols-2">
-        <div className="rounded-lg border border-line/70 bg-page/60 p-2">
-          <p className="text-muted">نوع وسیله پرونده مسافر</p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-ink">
-              {itemTypeLabel(match.item_type)}
-            </span>
-            <Badge tone={typeMatches ? 'success' : 'neutral'}>
-              {typeMatches ? 'نوع یکسان' : 'نوع متفاوت'}
-            </Badge>
-          </div>
-        </div>
-        <div className="rounded-lg border border-line/70 bg-page/60 p-2">
-          <p className="text-muted">وسیله سفر مسافر</p>
-          {vehicle ? (
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-              <span className="font-medium text-ink">
-                {vehicle.model} · <bdi dir="ltr">{vehicle.plate_number}</bdi>
-              </span>
-              {vehicleComparison && (
-                <Badge tone={vehicleComparison.tone}>
-                  {vehicleComparison.label}
-                </Badge>
-              )}
-            </div>
-          ) : caseQuery.isLoading ? (
-            <p className="mt-0.5 text-muted">در حال دریافت اطلاعات سفر…</p>
-          ) : (
-            <p className="mt-0.5 text-muted">اطلاعات وسیله در دسترس نیست.</p>
-          )}
-        </div>
-        <div className="rounded-lg border border-line/70 bg-page/60 p-2">
-          <p className="text-muted">زمان سفر مسافر</p>
-          {detail ? (
-            <div className="mt-0.5 space-y-0.5 text-ink">
-              <p className="inline-flex items-center gap-1">
-                <Clock3 size={12} aria-hidden="true" />
-                شروع: {formatDateTime(detail.trip.started_at)}
-              </p>
-              {detail.trip.ended_at && (
-                <p className="text-muted">
-                  پایان: {formatDateTime(detail.trip.ended_at)}
-                </p>
-              )}
-            </div>
-          ) : caseQuery.isLoading ? (
-            <p className="mt-0.5 text-muted">در حال دریافت زمان سفر…</p>
-          ) : (
-            <p className="mt-0.5 text-muted">زمان سفر در دسترس نیست.</p>
-          )}
-        </div>
-        <div className="rounded-lg border border-line/70 bg-page/60 p-2">
-          <p className="text-muted">شرح و مشخصات ارائه‌شده توسط مسافر</p>
-          {detail ? (
-            <div className="mt-0.5 space-y-1 text-ink">
-              <p className="inline-flex items-start gap-1 [overflow-wrap:anywhere]">
-                <Package
-                  size={12}
-                  className="mt-0.5 shrink-0"
-                  aria-hidden="true"
-                />
-                {detail.description}
-              </p>
-              {detail.latest_public_message && (
-                <p className="text-[11px] leading-5 text-muted [overflow-wrap:anywhere]">
-                  آخرین پیام عمومی مسافر: {detail.latest_public_message}
-                </p>
-              )}
-            </div>
-          ) : caseQuery.isLoading ? (
-            <p className="mt-0.5 text-muted">در حال دریافت شرح مسافر…</p>
-          ) : (
-            <p className="mt-0.5 text-muted">شرح مسافر در دسترس نیست.</p>
-          )}
-        </div>
-      </div>
-
-      {caseQuery.isError && (
-        <p role="alert" className="mt-2 text-xs text-red-700">
-          دریافت جزئیات پرونده مسافر ناموفق بود. اطلاعات تکمیلی سفر و شرح مسافر
-          در دسترس نیست.{' '}
+        <div className="flex shrink-0 items-start gap-2">
+          <Badge tone={status.tone}>{status.label}</Badge>
           <button
             type="button"
-            className="underline"
-            onClick={() => void caseQuery.refetch()}
-            disabled={caseQuery.isFetching}
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-label={`${open ? 'بستن' : 'نمایش'} جزئیات نتیجه ${resultNumber}`}
+            onClick={() => setOpen((value) => !value)}
+            className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line/70 bg-page/50 text-muted transition-colors hover:border-brand/30 hover:bg-brand-tint hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           >
-            تلاش دوباره
+            <ChevronDown
+              size={16}
+              aria-hidden="true"
+              className={`transition-transform duration-200 motion-reduce:transition-none ${
+                open ? 'rotate-180' : ''
+              }`}
+            />
           </button>
-        </p>
-      )}
-
-      <div className="mt-3 rounded-lg border border-emerald-200/70 bg-emerald-50/60 p-2">
-        <p className="text-xs font-semibold text-emerald-900">دلیل تطابق</p>
-        {reasons.length > 0 ? (
-          <ul className="mt-1 space-y-1 text-xs leading-5 text-emerald-900">
-            {reasons.map((reason, reasonIndex) => (
-              <li
-                key={`${reason.field ?? 'reason'}-${reasonIndex}`}
-                className="flex items-start gap-1.5"
-              >
-                <CheckCircle2
-                  size={13}
-                  className="mt-0.5 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{reason.message}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-1 text-xs leading-5 text-emerald-900">
-            توضیح تطابق از سوی سرویس تطبیق ارائه نشده است.
-          </p>
-        )}
+        </div>
       </div>
+
+      {open && (
+        <div id={panelId} className="border-t border-line/70 p-3">
+          <div className="grid gap-2 text-xs leading-5 sm:grid-cols-2">
+            <div className="rounded-lg border border-line/70 bg-page/60 p-2">
+              <p className="text-muted">نوع وسیله پرونده مسافر</p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-ink">
+                  {itemTypeLabel(match.item_type)}
+                </span>
+                <Badge tone={typeMatches ? 'success' : 'neutral'}>
+                  {typeMatches ? 'نوع یکسان' : 'نوع متفاوت'}
+                </Badge>
+              </div>
+            </div>
+            <div className="rounded-lg border border-line/70 bg-page/60 p-2">
+              <p className="text-muted">وسیله سفر مسافر</p>
+              {vehicle ? (
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-ink">
+                    {vehicle.model} ·{' '}
+                    <bdi dir="ltr">{vehicle.plate_number}</bdi>
+                  </span>
+                  {vehicleComparison && (
+                    <Badge tone={vehicleComparison.tone}>
+                      {vehicleComparison.label}
+                    </Badge>
+                  )}
+                </div>
+              ) : caseQuery.isLoading ? (
+                <p className="mt-0.5 text-muted">در حال دریافت اطلاعات سفر…</p>
+              ) : (
+                <p className="mt-0.5 text-muted">
+                  اطلاعات وسیله در دسترس نیست.
+                </p>
+              )}
+            </div>
+            <div className="rounded-lg border border-line/70 bg-page/60 p-2">
+              <p className="text-muted">زمان سفر مسافر</p>
+              {detail ? (
+                <div className="mt-0.5 space-y-0.5 text-ink">
+                  <p className="inline-flex items-center gap-1">
+                    <Clock3 size={12} aria-hidden="true" />
+                    شروع: {formatDateTime(detail.trip.started_at)}
+                  </p>
+                  {detail.trip.ended_at && (
+                    <p className="text-muted">
+                      پایان: {formatDateTime(detail.trip.ended_at)}
+                    </p>
+                  )}
+                </div>
+              ) : caseQuery.isLoading ? (
+                <p className="mt-0.5 text-muted">در حال دریافت زمان سفر…</p>
+              ) : (
+                <p className="mt-0.5 text-muted">زمان سفر در دسترس نیست.</p>
+              )}
+            </div>
+            <div className="rounded-lg border border-line/70 bg-page/60 p-2">
+              <p className="text-muted">شرح و مشخصات ارائه‌شده توسط مسافر</p>
+              {detail ? (
+                <div className="mt-0.5 space-y-1 text-ink">
+                  <p className="inline-flex items-start gap-1 [overflow-wrap:anywhere]">
+                    <Package
+                      size={12}
+                      className="mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {detail.description}
+                  </p>
+                  {detail.latest_public_message && (
+                    <p className="text-[11px] leading-5 text-muted [overflow-wrap:anywhere]">
+                      آخرین پیام عمومی مسافر: {detail.latest_public_message}
+                    </p>
+                  )}
+                </div>
+              ) : caseQuery.isLoading ? (
+                <p className="mt-0.5 text-muted">در حال دریافت شرح مسافر…</p>
+              ) : (
+                <p className="mt-0.5 text-muted">شرح مسافر در دسترس نیست.</p>
+              )}
+            </div>
+          </div>
+
+          {caseQuery.isError && (
+            <p role="alert" className="mt-2 text-xs text-red-700">
+              دریافت جزئیات پرونده مسافر ناموفق بود. اطلاعات تکمیلی سفر و شرح
+              مسافر در دسترس نیست.{' '}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void caseQuery.refetch()}
+                disabled={caseQuery.isFetching}
+              >
+                تلاش دوباره
+              </button>
+            </p>
+          )}
+
+          <div className="mt-3 rounded-lg border border-emerald-200/70 bg-emerald-50/60 p-2">
+            <p className="text-xs font-semibold text-emerald-900">دلیل تطابق</p>
+            {reasons.length > 0 ? (
+              <ul className="mt-1 space-y-1 text-xs leading-5 text-emerald-900">
+                {reasons.map((reason, reasonIndex) => (
+                  <li
+                    key={`${reason.field ?? 'reason'}-${reasonIndex}`}
+                    className="flex items-start gap-1.5"
+                  >
+                    <CheckCircle2
+                      size={13}
+                      className="mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{reason.message}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs leading-5 text-emerald-900">
+                توضیح تطابق از سوی سرویس تطبیق ارائه نشده است.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </li>
   );
 }

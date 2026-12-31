@@ -244,8 +244,8 @@ describe('Private driver clue', () => {
       within(section).getByText('نشانه خصوصی راننده (فقط پشتیبانی)'),
     ).not.toBeNull();
     expect(within(section).getByText('محرمانه')).not.toBeNull();
-    expect(screen.getByText('F-123456')).not.toBeNull();
-    expect(screen.getByText('کوله‌پشتی مشکی')).not.toBeNull();
+    expect(screen.getAllByText('F-123456').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('کوله‌پشتی مشکی').length).toBeGreaterThan(0);
     expect(
       server.requests.some(
         (request) =>
@@ -273,8 +273,8 @@ describe('Private driver clue', () => {
         'نشانه خصوصی برای این گزارش ثبت نشده است.',
       ),
     ).not.toBeNull();
-    expect(screen.getByText('F-123456')).not.toBeNull();
-    expect(screen.getByText('کوله‌پشتی مشکی')).not.toBeNull();
+    expect(screen.getAllByText('F-123456').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('کوله‌پشتی مشکی').length).toBeGreaterThan(0);
   });
 
   it('shows an unavailable state when the clue request fails and supports retry', async () => {

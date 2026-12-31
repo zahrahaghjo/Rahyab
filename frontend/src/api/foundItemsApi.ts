@@ -156,10 +156,7 @@ export const foundItemsApi = baseApi.injectEndpoints({
       }
     >({
       query: (body) => ({ url: '/found-reports/merge', method: 'POST', body }),
-      invalidatesTags: [
-        { type: 'FoundItem', id: 'LIST' },
-        { type: 'FoundReport', id: 'LIST' },
-      ],
+      invalidatesTags: [{ type: 'FoundItem' }, { type: 'FoundReport' }],
     }),
   }),
 });

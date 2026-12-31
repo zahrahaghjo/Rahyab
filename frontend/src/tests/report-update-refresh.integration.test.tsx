@@ -290,6 +290,9 @@ describe('Driver report update and matching refresh', () => {
       await screen.findByText('نشانه خصوصی راننده: زیپ قرمز'),
     ).not.toBeNull();
     expect(screen.getByText('RY-OLD111')).not.toBeNull();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'نمایش جزئیات نتیجه ۱' }),
+    );
     expect(screen.getByText('دلیل قدیمی تطبیق')).not.toBeNull();
     closeDetails();
 
@@ -311,6 +314,9 @@ describe('Driver report update and matching refresh', () => {
     expect(await screen.findByText('RY-NEW111')).not.toBeNull();
     expect(screen.queryByText('RY-OLD111')).toBeNull();
     expect(screen.queryByText('دلیل قدیمی تطبیق')).toBeNull();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'نمایش جزئیات نتیجه ۱' }),
+    );
     expect(await screen.findByText('دلیل جدید تطبیق اول')).not.toBeNull();
 
     expect(server.patchBodies).toHaveLength(1);
