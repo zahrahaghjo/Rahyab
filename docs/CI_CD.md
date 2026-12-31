@@ -59,6 +59,6 @@ make package
 RESET_DB=1 make reset-db
 ```
 
-`make bootstrap` copies missing `.env` files and starts PostgreSQL on `127.0.0.1:5432`. It warns if `JWT_SECRET` is still the example placeholder. `make reset-db` deletes the local database volume, so it requires `RESET_DB=1`.
+`make bootstrap` copies missing `.env` files and starts PostgreSQL on `127.0.0.1:5432`. It warns if `JWT_SECRET` is still the example placeholder. `make reset-db` deletes the local database volume, so it requires `RESET_DB=1`. When `backend/.venv` exists, `make test` and `make backend-ci` use that virtualenv.
 
 See [`SECURITY.md`](SECURITY.md) for the related security notes and [`DEVOPS.md`](DEVOPS.md) for the full DevOps report.

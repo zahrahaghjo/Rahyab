@@ -42,7 +42,7 @@ Local review also found delivery and setup defects that would leak or confuse a 
 | --- | --- |
 | `Makefile` | Named commands for bootstrap, database, tests, CI equivalents, secret scan, and packaging |
 | `scripts/bootstrap.sh` | Copies missing `.env` files from examples, starts Compose Postgres, waits until it is ready, and warns if `JWT_SECRET` is still a placeholder |
-| `scripts/wait-for-db.sh` | Polls `pg_isready` inside the Compose database container |
+| `scripts/wait-for-db.sh` | Polls `pg_isready` inside the Compose database container, using `POSTGRES_USER` and `POSTGRES_DB` from the environment or root `.env` |
 | `scripts/reset-db.sh` | Recreates the local volume, then migrates and seeds. It runs only when `RESET_DB=1` |
 | `scripts/package-release.sh` | Builds `dist-release/rahyab-release.zip` for delivery |
 | `scripts/check-secrets.sh` | Fails if Git tracks real env files, private keys, or secret directories |
@@ -57,7 +57,7 @@ make seed
 
 Then start the backend on port 8000 and the frontend on port 5173, as described in the root README.
 
-`make test` runs backend pytest with `LLM_MODE=mock` and frontend Vitest. `make ci` runs the secret scan, frontend CI commands, and backend CI commands. `make backend-ci` needs a reachable PostgreSQL if the Postgres-only tests should run; set `TEST_DATABASE_URL` for that.
+`make test` runs backend pytest with `LLM_MODE=mock` and frontend Vitest. `make ci` runs the secret scan, frontend CI commands, and backend CI commands. When `backend/.venv` exists, `make test` and `make backend-ci` use that virtualenv. `make backend-ci` needs a reachable PostgreSQL if the Postgres-only tests should run; set `TEST_DATABASE_URL` for that.
 
 `RESET_DB=1 make reset-db` deletes `rahyab_postgres_data`. Use it only for a local empty-database check.
 
@@ -125,7 +125,7 @@ The archive keeps:
 - backend and frontend source
 - migrations and seed
 - tests and docs
-- scripts, Makefile, Compose file, and GitHub workflows
+- scripts, Makefile, Compose file, GitHub workflows, and the `.agents` / `.claude` git-flow skills
 - `.env.example` files
 - README, AGENTS.md, and `RESULTS.md` when that file exists
 
@@ -212,26 +212,34 @@ After the security and report commits were pushed, CI run [52959449176](https://
 
 The frontend format-check step still reported Prettier drift in 32 files. That step remains non-blocking, so the frontend job stayed green.
 
-CD was not executed on GitHub from this branch, because CD runs on `main`, version tags, or a manual dispatch.
+After the local-login origin fix, CI run [52982791469](https://github.com/zahrahaghjo/Rahyab/actions/runs/52982791469) completed successfully for commit `ae9ef01`:
 
-### 6.2 Local checks after the security edits
+- Secret filename check: success
+- Frontend checks: success
+- Backend checks: success
 
-These commands were run on the DevOps checkout with Docker Postgres, local Python 3.13, and Node 24:
+CD was not executed on GitHub from this branch, because CD runs on `main`, version tags, or a manual dispatch. `main` still has no workflows until this pull request is merged through `develop`.
+
+### 6.2 Local checks after re-reading `main` and retesting this branch
+
+These commands were run on 2026-12-31 on the DevOps checkout with Docker Postgres, local Python 3.13, and Node 24. `origin/main` had moved to `49b1ac4` (`Merge pull request #37 from zahrahaghjo/develop`). The application tree on `main` matched `develop`; this branch still contained only the DevOps commits on top of `develop`.
 
 | Check | Result |
 | --- | --- |
 | `bash scripts/check-secrets.sh` on the real repository | passed |
-| Secret scan against a throwaway Git repo with a tracked `.env` | failed as intended |
 | `make bootstrap` | kept existing env files, warned about the placeholder JWT secret, Postgres ready |
 | `docker port rahyab-postgres` | `5432/tcp -> 127.0.0.1:5432` |
-| Frontend `npm ci`, lint, test, build | lint had 0 errors and 2 existing Fast Refresh warnings; 134 tests passed; build succeeded |
+| Frontend lint, test, build | lint had 0 errors and 2 existing Fast Refresh warnings; 137 tests passed; build succeeded |
 | Frontend `npm run format:check` | failed on existing Prettier drift in 32 files |
 | Backend Ruff | passed |
-| Backend `pytest -q tests backend/tests` with Postgres, after merging latest `origin/develop` | 577 passed |
+| Backend `pytest -q tests backend/tests` with Postgres | 577 passed |
 | `alembic upgrade head` and `python seed.py` | succeeded; seed reported 2 passengers, 2 agents, 3 vehicles, 4 trips, 5 cases, and 1 found-item report |
-| API smoke on `127.0.0.1:8000` | `/health`, `/api/v1/health`, and `/docs` succeeded; passenger login set an HttpOnly `SameSite=Lax` cookie and omitted the token from JSON |
+| API smoke on `127.0.0.1:8000` | `/health`, `/api/v1/health`, and `/docs` succeeded |
+| Login from `Origin: http://localhost:5173` and `Origin: http://127.0.0.1:5173` | both returned 200, set an HttpOnly `SameSite=Lax` cookie, and omitted the token from JSON |
+| Frontend on `http://localhost:5173` and `http://127.0.0.1:5173` | both returned 200 |
 | `make reset-db` without `RESET_DB=1` | refused to delete the volume |
-| `bash scripts/package-release.sh` | wrote the ZIP; required `.env.example` files were present; real `.env`, `node_modules`, and `.venv` were absent |
+| `bash scripts/package-release.sh` | wrote the ZIP with 389 entries, including `.claude` and `.agents`; required `.env.example` files were present; real `.env`, `node_modules`, and `.venv` were absent |
+| `bash scripts/wait-for-db.sh` after reading root `.env` | PostgreSQL ready |
 
 Local backend checks used Python 3.13. GitHub CI uses Python 3.12. Local frontend checks used Node 24. GitHub CI uses Node 22.
 
@@ -240,9 +248,8 @@ Local backend checks used Python 3.13. GitHub CI uses Python 3.12. Local fronten
 - There is no application Dockerfile and no remote environment. Compose runs PostgreSQL only; the API and Vite app run on the host.
 - CD does not gate on CI success.
 - Frontend format check is non-blocking in GitHub CI.
-- `make backend-ci` uses whatever `python`, `ruff`, and `pytest` are on `PATH`. Activate `backend/.venv` first, or run the same commands with the venv binaries.
 - `make backend-ci` does not set `TEST_DATABASE_URL` by itself. Export it when Postgres-only tests must run locally.
-- GitHub-hosted CI was green for the security commit on pull request 34. Re-check Actions after later pushes.
+- GitHub-hosted CI was green for commit `ae9ef01` on pull request 34. Re-check Actions after later pushes.
 - The pinned `actions/checkout` v4 commit still emits a GitHub annotation that the action targets Node 20 and is being forced onto Node 24. The job itself succeeded.
 
 ## 8. File index

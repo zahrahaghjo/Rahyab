@@ -65,6 +65,7 @@ copy_tree "$ROOT/tests" "$STAGE/tests"
 copy_tree "$ROOT/scripts" "$STAGE/scripts"
 copy_if_exists "$ROOT/.github" "$STAGE/.github"
 copy_if_exists "$ROOT/.agents" "$STAGE/.agents"
+copy_if_exists "$ROOT/.claude" "$STAGE/.claude"
 
 for file in \
   .env.example \

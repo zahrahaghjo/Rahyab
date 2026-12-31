@@ -1,5 +1,16 @@
 .PHONY: bootstrap db-up db-wait migrate seed reset-db test check-secrets frontend-ci backend-ci ci package
 
+BACKEND_VENV := $(abspath backend/.venv/bin)
+ifneq ($(wildcard $(BACKEND_VENV)/python),)
+PYTHON := $(BACKEND_VENV)/python
+PYTEST := $(BACKEND_VENV)/pytest
+RUFF := $(BACKEND_VENV)/ruff
+else
+PYTHON ?= python
+PYTEST ?= pytest
+RUFF ?= ruff
+endif
+
 bootstrap:
 	bash scripts/bootstrap.sh
 
@@ -19,7 +30,7 @@ reset-db:
 	bash scripts/reset-db.sh
 
 test:
-	LLM_MODE=mock pytest -q tests backend/tests
+	LLM_MODE=mock $(PYTEST) -q tests backend/tests
 	cd frontend && npm test
 
 check-secrets:
@@ -30,10 +41,10 @@ frontend-ci:
 	cd frontend && npm run format:check
 
 backend-ci:
-	python -m pip install -r backend/requirements-dev.txt
-	ruff check backend tests
-	ruff format --check backend/app/core tests
-	LLM_MODE=mock pytest -q tests backend/tests
+	$(PYTHON) -m pip install -r backend/requirements-dev.txt
+	$(RUFF) check backend tests
+	$(RUFF) format --check backend/app/core tests
+	LLM_MODE=mock $(PYTEST) -q tests backend/tests
 
 ci: check-secrets frontend-ci backend-ci
 
