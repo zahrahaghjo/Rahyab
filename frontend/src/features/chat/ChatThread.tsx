@@ -11,7 +11,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
-import { chatApi } from '../../api/chat';
+import {
+  chatApi,
+  AssistantFailure,
+  assistantUnavailable,
+} from '../../api/chat';
 import { Button } from '../../components/common/Button';
 import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
@@ -41,7 +45,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
   const [loadError, setLoadError] = useState(false);
   const [sending, setSending] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [sendError, setSendError] = useState('');
+  const [sendError, setSendError] = useState<string | AssistantFailure>('');
   const [refreshToken, setRefreshToken] = useState(0);
   const controller = useRef<AbortController | null>(null);
 
@@ -146,7 +150,9 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       setSendError(
         abortController.signal.aborted
           ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
+          : error instanceof AssistantFailure
+            ? error
+            : (error as Error).message,
       );
     } finally {
       if (controller.current === abortController) controller.current = null;
@@ -184,7 +190,9 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       setSendError(
         abortController.signal.aborted
           ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
+          : error instanceof AssistantFailure
+            ? error
+            : (error as Error).message,
       );
     } finally {
       if (controller.current === abortController) controller.current = null;
@@ -203,6 +211,17 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         message.can_retry !== true
       ),
   );
+
+  const alertText =
+    sendError instanceof AssistantFailure
+      ? visibleMessages.some(
+          (message) =>
+            message.id === sendError.replyId &&
+            message.stream_status === 'failed',
+        )
+        ? ''
+        : sendError.message
+      : sendError;
 
   if (loading && !messages.length) {
     return <LoadingState label="در حال دریافت پیام‌ها..." />;
@@ -281,19 +300,25 @@ export function ChatThread({ caseId }: ChatThreadProps) {
                       : 'rounded-2xl rounded-bl-md border border-line/80 bg-surface text-ink'
                 }`}
               >
-                {isEmptyAttempt ? (
+                {isAssistant
+                  ? message.content.trim() && (
+                      <GeneratedText text={message.content} />
+                    )
+                  : message.content}
+                {(isEmptyAttempt ||
+                  (isAssistant && message.stream_status === 'failed')) && (
                   <span className="flex items-start gap-2 text-amber-900">
                     <CircleAlert
                       size={16}
                       className="mt-1 shrink-0 text-amber-600"
                       aria-hidden="true"
                     />
-                    <span>پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.</span>
+                    <span>
+                      {message.stream_status === 'failed'
+                        ? assistantUnavailable
+                        : 'پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.'}
+                    </span>
                   </span>
-                ) : isAssistant ? (
-                  <GeneratedText text={message.content} />
-                ) : (
-                  message.content
                 )}
                 {isAssistant &&
                   !message.content.trim() &&
@@ -367,9 +392,9 @@ export function ChatThread({ caseId }: ChatThreadProps) {
         })}
       </ol>
 
-      {sendError && (
+      {alertText && (
         <p role="alert" className="px-4 pb-2 text-xs text-red-600">
-          {sendError}
+          {alertText}
         </p>
       )}
 
