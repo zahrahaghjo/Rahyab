@@ -203,6 +203,8 @@ After the Node 22 fix, the CI run for commit `1076cc2` completed successfully:
 
 That run did not yet include the later secret-scan job, SHA pins, or localhost Postgres bind. Those changes need a new CI run after they are pushed.
 
+Before the security commit was pushed, `origin/develop` was merged into this branch. That merge brought in the SQL-input regression tests from pull request 36. Local Ruff and the secret filename check still passed after the merge.
+
 CD was not executed on GitHub from this branch, because CD runs on `main`, version tags, or a manual dispatch.
 
 ### 6.2 Local checks after the security edits
@@ -218,7 +220,7 @@ These commands were run on the DevOps checkout with Docker Postgres, local Pytho
 | Frontend `npm ci`, lint, test, build | lint had 0 errors and 2 existing Fast Refresh warnings; 134 tests passed; build succeeded |
 | Frontend `npm run format:check` | failed on existing Prettier drift in 32 files |
 | Backend Ruff | passed |
-| Backend `pytest -q tests backend/tests` with Postgres | 575 passed |
+| Backend `pytest -q tests backend/tests` with Postgres, after merging latest `origin/develop` | 577 passed |
 | `alembic upgrade head` and `python seed.py` | succeeded; seed reported 2 passengers, 2 agents, 3 vehicles, 4 trips, 5 cases, and 1 found-item report |
 | API smoke on `127.0.0.1:8000` | `/health`, `/api/v1/health`, and `/docs` succeeded; passenger login set an HttpOnly `SameSite=Lax` cookie and omitted the token from JSON |
 | `make reset-db` without `RESET_DB=1` | refused to delete the volume |
