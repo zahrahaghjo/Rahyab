@@ -17,6 +17,7 @@ import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
 import { useRealtimeEvent, useRealtimeResync } from '../realtime';
 import { formatTime } from '../../utils/formatDate';
+import { GeneratedText } from './GeneratedText';
 import { mergeMessages } from './messages';
 import type { CaseMessage } from './types';
 
@@ -79,7 +80,8 @@ export function ChatThread({ caseId }: ChatThreadProps) {
           if (!next.items.length) break;
           loaded.push(...next.items);
         }
-        if (!cancelled) setMessages((current) => mergeMessages(current, loaded));
+        if (!cancelled)
+          setMessages((current) => mergeMessages(current, loaded));
       } catch {
         if (!cancelled) setLoadError(true);
       } finally {
@@ -288,6 +290,8 @@ export function ChatThread({ caseId }: ChatThreadProps) {
                     />
                     <span>پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.</span>
                   </span>
+                ) : isAssistant ? (
+                  <GeneratedText text={message.content} />
                 ) : (
                   message.content
                 )}

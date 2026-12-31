@@ -154,6 +154,22 @@ a {
   }
 }
 
+@keyframes text-generate {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.text-generate-word {
+  display: inline-block;
+  animation: text-generate 0.7s ease-out both;
+}
+
 @keyframes soft-pulse {
   0%,
   100% {
@@ -436,6 +452,7 @@ a {
 
   .rise-in,
   .pop-in,
+  .text-generate-word,
   .soft-pulse,
   .float-card,
   .svg-float {
