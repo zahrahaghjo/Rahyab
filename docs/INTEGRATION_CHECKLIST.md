@@ -1,12 +1,26 @@
 # Integration checklist
 - [ ] Everyone can run frontend/backend locally.
 - [ ] PostgreSQL starts with Docker Compose.
-- [ ] API contract and ERD agreed.
-- [ ] Auth/login and role enforcement work.
-- [ ] Trips and cases CRUD/visibility work.
-- [ ] Chat history, SSE delta/end/error work.
-- [ ] Internal notes hidden from passengers.
-- [ ] Found items and matching work.
-- [ ] Reservation concurrency prevents double booking.
-- [ ] Cancel and handover work.
-- [ ] Full demo passes from a fresh clone.
+- [ ] API contract, enum vocabulary, and ERD are agreed and aligned with models.
+- [ ] `docs/REQUIREMENTS_MATRIX.md` has no untriaged brief requirements.
+- [ ] Migrations apply from an empty database; one-command seed creates required actors, trips, chats, and case.
+- [ ] Login, logout, token expiry, roles, and ownership are enforced; drafts are account-scoped.
+- [ ] Passenger trips and cases are isolated by ownership.
+- [ ] Case claim/reassignment is concurrency-safe; stale reads do not restore old access.
+- [ ] Waiting, mine, and closed queues support tracking-code search and item-type filters.
+- [ ] Chat history, SSE start/delta/end/error, stop, retry, and incomplete-stream states work.
+- [ ] Duplicate message IDs do not duplicate messages or AI generation.
+- [ ] Internal notes and private driver markers are hidden from passengers and AI prompts.
+- [ ] Found reports can be searched by tracking code, edited, matched, and explicitly merged.
+- [ ] Merged report codes resolve to one canonical physical item; conflicting reservations block merge.
+- [ ] Reservation concurrency prevents double booking across all reports for one physical item.
+- [ ] Replaying an old cancellation cannot cancel a later reservation.
+- [ ] Handover is atomic and retry-safe; close without handover requires a reason and releases reservation.
+- [ ] Summary becomes stale after source chat changes and late AI output cannot overwrite agent edits.
+- [ ] Four mock chats run concurrently while support work remains available.
+- [ ] Two-browser message/assignment updates meet the two-second target and preserve support drafts.
+- [ ] Summary token cap and estimator follow the brief; early detail and latest correction are retained.
+- [ ] Acceptance scenarios have actual outcomes recorded in root `RESULTS.md`.
+- [ ] README has team names, runtime versions, test accounts, migrate/seed/reset/run/mock/login steps, handover diagram, and one evaluated alternative.
+- [ ] Delivery ZIP excludes `.env`, real keys, virtualenvs, and `node_modules`.
+- [ ] Fresh-clone demo works without a model API key in mock mode.
