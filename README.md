@@ -94,10 +94,12 @@ That copies missing `.env` files from the examples and starts PostgreSQL. Then c
 
 Available URLs:
 
-- Frontend: http://localhost:5173
+- Frontend: http://localhost:5173 or http://127.0.0.1:5173
 - Backend health: http://localhost:8000/health
 - API health: http://localhost:8000/api/v1/health
 - FastAPI Swagger UI: http://localhost:8000/docs
+
+Open the frontend and API on the same loopback host. Local CORS allows both `localhost` and `127.0.0.1`.
 
 ## Backend development checks
 

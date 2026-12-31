@@ -161,6 +161,7 @@ These controls were reviewed and left in place:
 - Passwords are hashed with Argon2.
 - Login sets an HttpOnly `SameSite=Lax` cookie and does not return the access token in JSON.
 - State-changing requests check that `Origin` matches `CORS_ORIGINS`.
+- Local CORS allows both `http://localhost:5173` and `http://127.0.0.1:5173`, and the frontend calls the API on the same loopback host as the page.
 - Role guards protect passenger and agent routes. Found-item APIs that include `private_marker` are agent-only.
 - `LLM_API_KEY` is backend-only. Real mode requires an HTTPS base URL and a key.
 - `.gitignore` already ignored real env files, `*.pem`, `*.key`, `secrets/`, and `credentials/`.

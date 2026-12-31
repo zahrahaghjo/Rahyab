@@ -73,7 +73,7 @@ jobs:
       JWT_SECRET: ci-only-secret-not-for-production
       ACCESS_TOKEN_EXPIRE_SECONDS: "900"
       AUTH_COOKIE_SECURE: "false"
-      CORS_ORIGINS: '["http://localhost:5173"]'
+      CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
       LLM_MODE: mock
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -19,6 +19,7 @@ RahYab is a public bootcamp repository. These notes cover the DevOps controls on
 
 - Keep `LLM_MODE=mock` for local work, CI, and delivery unless a backend-only `LLM_API_KEY` is supplied. The key must never go in frontend env files.
 - Login uses an HttpOnly `SameSite=Lax` cookie. State-changing requests also check that `Origin` matches `CORS_ORIGINS`.
+- Local `CORS_ORIGINS` includes both `http://localhost:5173` and `http://127.0.0.1:5173`. The frontend calls the API on the same loopback host as the page, so login cookies stay on that host.
 - Set `AUTH_COOKIE_SECURE=true` when the API is served over HTTPS.
 - Replace the example `JWT_SECRET` with a long random value. `make bootstrap` warns when a copied env file still has the placeholder.
 - Seed accounts and passwords in the README are demo credentials for local evaluation only.
