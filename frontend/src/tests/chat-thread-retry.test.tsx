@@ -568,11 +568,47 @@ describe('ChatThread retry', () => {
     ]);
     renderThread(server);
 
-    await screen.findByText('پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.');
+    await screen.findByText(
+      'در حال حاضر امکان پاسخ‌گویی وجود ندارد. لطفاً کمی بعد دوباره تلاش کنید.',
+    );
     expect(screen.getAllByText('دستیار هوشمند')).toHaveLength(1);
     expect(
       screen.getAllByRole('button', { name: 'درخواست دوباره' }),
     ).toHaveLength(1);
+  });
+
+  it('shows a single friendly provider error in the retry bubble', async () => {
+    const server = createChatServer([], {
+      onStream: () => {
+        server.messages.push(
+          makeMessage({
+            id: 'failed-reply',
+            role: 'assistant',
+            content: '',
+            stream_status: 'failed',
+            can_retry: true,
+          }),
+        );
+        return sseResponse([
+          { event: 'message_start', data: { message_id: 'failed-reply' } },
+          {
+            event: 'error',
+            data: { code: 'AI_PROVIDER_ERROR', message: 'provider details' },
+          },
+        ]);
+      },
+    });
+    renderThread(server);
+    fireEvent.change(await screen.findByLabelText('متن پیام'), {
+      target: { value: 'hello' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+    const retry = await screen.findByRole('button', { name: 'درخواست دوباره' });
+    expect(retry.closest('li')?.textContent).toContain(
+      'در حال حاضر امکان پاسخ‌گویی وجود ندارد.',
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/provider details|AI_PROVIDER_ERROR/)).toBeNull();
   });
 
   it('keeps existing send and stop-stream behavior working', async () => {

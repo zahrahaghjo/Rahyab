@@ -1,5 +1,16 @@
 import { notifyUnauthorized } from '../features/auth/sessionEvents';
 
+export const assistantUnavailable =
+  'در حال حاضر امکان پاسخ‌گویی وجود ندارد. لطفاً کمی بعد دوباره تلاش کنید.';
+
+export class AssistantFailure extends Error {
+  readonly replyId: string;
+  constructor(replyId: string) {
+    super(assistantUnavailable);
+    this.replyId = replyId;
+  }
+}
+
 const base =
   import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1';
 
@@ -100,6 +111,12 @@ export function chatApi(caseId: string) {
             }
             if (event === 'message_end' && id && payload.message_id === id)
               return;
+            if (
+              event === 'error' &&
+              (payload.code === 'AI_PROVIDER_ERROR' ||
+                payload.code === 'STREAM_FAILED')
+            )
+              throw new AssistantFailure(id);
             if (event === 'error')
               throw new Error('پاسخ کامل نشد. وضعیت پیام را بررسی کنید.');
           }
