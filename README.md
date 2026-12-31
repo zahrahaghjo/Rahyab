@@ -20,6 +20,8 @@ RahYab is a team project for managing passenger lost-item cases. Passengers repo
 - [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) — acceptance scenarios
 - [`RESULTS.md`](RESULTS.md) — delivery test report template; fill with actual results only
 - [`docs/CI_CD.md`](docs/CI_CD.md) — GitHub Actions CI, delivery ZIP, and local DevOps commands
+- [`docs/SECURITY.md`](docs/SECURITY.md) — repository, CI, database, and delivery security notes
+- [`docs/DEVOPS.md`](docs/DEVOPS.md) — full DevOps report: setup, CI/CD, packaging, security, and verified checks
 
 ## Technology
 
@@ -46,6 +48,8 @@ That copies missing `.env` files from the examples and starts PostgreSQL. Then c
    ```bash
    docker compose up -d db
    ```
+
+   PostgreSQL listens on `127.0.0.1:5432` only.
 
 3. Set up and start the backend:
 
@@ -223,7 +227,7 @@ See [`docs/CONCURRENCY_AND_IDEMPOTENCY.md`](docs/CONCURRENCY_AND_IDEMPOTENCY.md)
 
 The required acceptance scenarios and database assertions are listed in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md). The repository has backend and AI tests, but that alone does not establish that every brief acceptance scenario is implemented or passing. `backend/seed.py` creates the demo accounts and required trips/cases; still verify that path from an empty database before delivery. Add tests that issue overlapping requests for concurrency cases and verify persisted database state, not only HTTP responses.
 
-GitHub Actions runs the frontend and backend checks on `main` and `develop`. Merges to `main` also build a delivery ZIP. See [`docs/CI_CD.md`](docs/CI_CD.md).
+GitHub Actions runs the frontend and backend checks on `main` and `develop`. Merges to `main` also build a delivery ZIP. See [`docs/CI_CD.md`](docs/CI_CD.md) and the full DevOps report in [`docs/DEVOPS.md`](docs/DEVOPS.md).
 
 Before final submission:
 

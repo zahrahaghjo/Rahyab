@@ -15,6 +15,7 @@ copy_tree() {
   mkdir -p "$dest"
   tar -C "$src" \
     --exclude ".env" \
+    --exclude ".env.*" \
     --exclude ".venv" \
     --exclude "venv" \
     --exclude "node_modules" \
@@ -26,6 +27,12 @@ copy_tree() {
     --exclude "coverage" \
     --exclude "*.pyc" \
     --exclude "*.tsbuildinfo" \
+    --exclude "*.pem" \
+    --exclude "*.key" \
+    --exclude "*.p12" \
+    --exclude "*.pfx" \
+    --exclude "secrets" \
+    --exclude "credentials" \
     -cf - . | tar -C "$dest" -xf -
 }
 
@@ -39,6 +46,15 @@ copy_if_exists() {
       mkdir -p "$(dirname "$dest")"
       cp "$src" "$dest"
     fi
+  fi
+}
+
+copy_example_env() {
+  local src="$1"
+  local dest="$2"
+  if [[ -f "$src" ]]; then
+    mkdir -p "$(dirname "$dest")"
+    cp "$src" "$dest"
   fi
 }
 
@@ -63,13 +79,47 @@ do
   copy_if_exists "$ROOT/$file" "$STAGE/$file"
 done
 
+copy_example_env "$ROOT/backend/.env.example" "$STAGE/backend/.env.example"
+copy_example_env "$ROOT/frontend/.env.example" "$STAGE/frontend/.env.example"
+
 find "$STAGE" -name ".env" -delete
 find "$STAGE" -name ".env.*" ! -name ".env.example" ! -name ".env.sample" -delete
+find "$STAGE" \( -name "*.pem" -o -name "*.key" -o -name "*.p12" -o -name "*.pfx" \) -delete
+
+forbidden="$(
+  find "$STAGE" \( \
+    -name ".env" -o \
+    -name ".env.*" ! -name ".env.example" ! -name ".env.sample" -o \
+    -name "*.pem" -o \
+    -name "*.key" -o \
+    -name "*.p12" -o \
+    -name "*.pfx" -o \
+    -name "node_modules" -o \
+    -name ".venv" -o \
+    -name "venv" \
+  \) -print
+)"
+
+if [[ -n "$forbidden" ]]; then
+  echo "Release package contains forbidden files:"
+  echo "$forbidden"
+  exit 1
+fi
+
+if [[ ! -f "$STAGE/.env.example" || ! -f "$STAGE/backend/.env.example" || ! -f "$STAGE/frontend/.env.example" ]]; then
+  echo "Release package is missing required .env.example files"
+  exit 1
+fi
 
 mkdir -p "$OUT_DIR"
 (
   cd "$OUT_DIR"
   zip -qry "rahyab-release.zip" "rahyab-release"
 )
+
+if zipinfo -1 "$ZIP_PATH" | grep -E '(^|/)\.env($|\.)|(^|/)[^/]+\.(pem|key|p12|pfx)$|(^|/)node_modules/|(^|/)\.venv/|(^|/)venv/' | grep -Ev '(^|/)\.env\.(example|sample)$' >/dev/null; then
+  echo "Release ZIP contains forbidden secret or dependency files"
+  exit 1
+fi
 
 echo "Wrote $ZIP_PATH"

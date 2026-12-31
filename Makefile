@@ -1,4 +1,4 @@
-.PHONY: bootstrap db-up db-wait migrate seed reset-db test frontend-ci backend-ci ci package
+.PHONY: bootstrap db-up db-wait migrate seed reset-db test check-secrets frontend-ci backend-ci ci package
 
 bootstrap:
 	bash scripts/bootstrap.sh
@@ -22,6 +22,9 @@ test:
 	LLM_MODE=mock pytest -q tests backend/tests
 	cd frontend && npm test
 
+check-secrets:
+	bash scripts/check-secrets.sh
+
 frontend-ci:
 	cd frontend && npm ci && npm run lint && npm test && npm run build
 	cd frontend && npm run format:check
@@ -32,7 +35,7 @@ backend-ci:
 	ruff format --check backend/app/core tests
 	LLM_MODE=mock pytest -q tests backend/tests
 
-ci: frontend-ci backend-ci
+ci: check-secrets frontend-ci backend-ci
 
 package:
 	bash scripts/package-release.sh
