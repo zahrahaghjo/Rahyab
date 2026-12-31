@@ -218,6 +218,12 @@ After the local-login origin fix, CI run [52982791469](https://github.com/zahrah
 - Frontend checks: success
 - Backend checks: success
 
+After the wait-script, packaging, and Makefile retest fixes, CI run [53009773797](https://github.com/zahrahaghjo/Rahyab/actions/runs/53009773797) completed successfully for commit `61956c5`:
+
+- Secret filename check: success
+- Frontend checks: success
+- Backend checks: success
+
 CD was not executed on GitHub from this branch, because CD runs on `main`, version tags, or a manual dispatch. `main` still has no workflows until this pull request is merged through `develop`.
 
 ### 6.2 Local checks after re-reading `main` and retesting this branch
@@ -249,7 +255,7 @@ Local backend checks used Python 3.13. GitHub CI uses Python 3.12. Local fronten
 - CD does not gate on CI success.
 - Frontend format check is non-blocking in GitHub CI.
 - `make backend-ci` does not set `TEST_DATABASE_URL` by itself. Export it when Postgres-only tests must run locally.
-- GitHub-hosted CI was green for commit `ae9ef01` on pull request 34. Re-check Actions after later pushes.
+- GitHub-hosted CI was green for commit `61956c5` on pull request 34. Re-check Actions after later pushes.
 - The pinned `actions/checkout` v4 commit still emits a GitHub annotation that the action targets Node 20 and is being forced onto Node 24. The job itself succeeded.
 
 ## 8. File index
