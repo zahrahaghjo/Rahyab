@@ -1,5 +1,7 @@
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID
+from collections.abc import AsyncIterator
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -142,12 +144,29 @@ def _check_replay(
         )
 
 
-async def _commit(session: AsyncSession) -> None:
+@asynccontextmanager
+async def _mutation(session: AsyncSession) -> AsyncIterator[None]:
+    """Own one state-changing transaction and normalize constraint conflicts."""
+    await session.rollback()
     try:
+        yield
         await session.commit()
     except IntegrityError:
         await session.rollback()
         raise AppException(409, "RESERVATION_CONFLICT", "Reservation state changed") from None
+    except BaseException:
+        if session.in_transaction():
+            await session.rollback()
+        raise
+
+
+def _record_case_change(session: AsyncSession, case: Case) -> None:
+    record_event(
+        session,
+        case_id=case.id,
+        event_type="case.status_changed",
+        payload={"status": case.status, "revision": case.revision},
+    )
 
 
 async def reserve(
@@ -158,8 +177,7 @@ async def reserve(
     reason: str,
     idempotency_key: UUID,
 ) -> ReservationResponse:
-    await session.rollback()
-    try:
+    async with _mutation(session):
         case = await _locked_case(session, case_id, agent_id)
         item = await _locked_canonical_item(session, found_item_id)
         key = _key("reserve", idempotency_key)
@@ -178,9 +196,7 @@ async def reserve(
                     "IDEMPOTENCY_KEY_CONFLICT",
                     "Idempotency key was already used for another item.",
                 )
-            result = _response(reservation, case.revision)
-            await session.rollback()
-            return result
+            return _response(reservation, case.revision)
 
         _ensure_active_case(case)
         if item.status != "free":
@@ -231,22 +247,8 @@ async def reserve(
             )
         )
         await session.flush()
-        record_event(
-            session,
-            case_id=case_id,
-            event_type="case.status_changed",
-            payload={"status": case.status, "revision": case.revision},
-        )
-        result = _response(reservation, case.revision)
-        await _commit(session)
-        return result
-    except IntegrityError:
-        await session.rollback()
-        raise AppException(409, "RESERVATION_CONFLICT", "Reservation state changed") from None
-    except Exception:
-        if session.in_transaction():
-            await session.rollback()
-        raise
+        _record_case_change(session, case)
+        return _response(reservation, case.revision)
 
 
 async def get_reservation(
@@ -273,8 +275,7 @@ async def cancel(
     reason: str,
     idempotency_key: UUID,
 ) -> ReservationResponse:
-    await session.rollback()
-    try:
+    async with _mutation(session):
         reservation = await session.scalar(
             select(Reservation).where(Reservation.id == reservation_id)
         )
@@ -293,9 +294,7 @@ async def cancel(
                 check_reservation_id=True,
             )
             await session.refresh(reservation)
-            reservation_response = _response(reservation, case.revision)
-            await session.rollback()
-            return reservation_response
+            return _response(reservation, case.revision)
 
         _ensure_active_case(case)
         reservation = await session.scalar(
@@ -329,22 +328,8 @@ async def cancel(
             )
         )
         await session.flush()
-        record_event(
-            session,
-            case_id=case.id,
-            event_type="case.status_changed",
-            payload={"status": case.status, "revision": case.revision},
-        )
-        result = _response(reservation, case.revision)
-        await _commit(session)
-        return result
-    except IntegrityError:
-        await session.rollback()
-        raise AppException(409, "RESERVATION_CONFLICT", "Reservation state changed") from None
-    except Exception:
-        if session.in_transaction():
-            await session.rollback()
-        raise
+        _record_case_change(session, case)
+        return _response(reservation, case.revision)
 
 
 async def handover(
@@ -353,8 +338,7 @@ async def handover(
     reservation_id: UUID,
     idempotency_key: UUID,
 ) -> HandoverResponse:
-    await session.rollback()
-    try:
+    async with _mutation(session):
         reservation = await session.scalar(
             select(Reservation).where(Reservation.id == reservation_id)
         )
@@ -380,7 +364,6 @@ async def handover(
                     revision=case.revision,
                 ),
             )
-            await session.rollback()
             return response
 
         _ensure_active_case(case)
@@ -423,12 +406,7 @@ async def handover(
         )
         await session.flush()
         await session.refresh(confirmation)
-        record_event(
-            session,
-            case_id=case.id,
-            event_type="case.status_changed",
-            payload={"status": case.status, "revision": case.revision},
-        )
+        _record_case_change(session, case)
         record_event(
             session,
             case_id=case.id,
@@ -443,15 +421,7 @@ async def handover(
             reservation=_response(reservation, case.revision),
             case=CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision),
         )
-        await _commit(session)
         return response
-    except IntegrityError:
-        await session.rollback()
-        raise AppException(409, "RESERVATION_CONFLICT", "Reservation state changed") from None
-    except Exception:
-        if session.in_transaction():
-            await session.rollback()
-        raise
 
 
 async def history(
@@ -522,8 +492,7 @@ async def close_case_without_handover(
     reason: str,
     idempotency_key: UUID,
 ) -> CloseCaseResponse:
-    await session.rollback()
-    try:
+    async with _mutation(session):
         case = await _locked_case(session, case_id, agent_id)
         key = _key("close", idempotency_key)
         previous = await _history_by_key(session, case_id, key)
@@ -534,9 +503,7 @@ async def close_case_without_handover(
                 agent_id=agent_id,
                 reason=reason,
             )
-            response = CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision)
-            await session.rollback()
-            return response
+            return CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision)
         _ensure_active_case(case)
 
         reservation = await session.scalar(
@@ -581,19 +548,5 @@ async def close_case_without_handover(
             )
         )
         await session.flush()
-        record_event(
-            session,
-            case_id=case.id,
-            event_type="case.status_changed",
-            payload={"status": case.status, "revision": case.revision},
-        )
-        response = CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision)
-        await _commit(session)
-        return response
-    except IntegrityError:
-        await session.rollback()
-        raise AppException(409, "RESERVATION_CONFLICT", "Reservation state changed") from None
-    except Exception:
-        if session.in_transaction():
-            await session.rollback()
-        raise
+        _record_case_change(session, case)
+        return CloseCaseResponse(case_id=case.id, status="closed", revision=case.revision)
