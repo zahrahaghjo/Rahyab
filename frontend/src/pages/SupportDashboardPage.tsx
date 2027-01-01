@@ -1,4 +1,4 @@
-import { Filter, LoaderCircle, RefreshCw, Search } from 'lucide-react';
+import { Filter, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { getApiErrorMessage } from '../api/apiError';
@@ -152,12 +152,12 @@ export function SupportDashboardPage() {
               />
               <input
                 type="search"
-                dir="ltr"
+                dir="rtl"
                 value={trackingSearch}
                 onChange={(event) => setTrackingSearch(event.target.value)}
-                placeholder="برای نمونه: RY-240001"
+                placeholder="کد پیگیری مانند RY-240001"
                 aria-label="جست‌وجو بر اساس کد پیگیری"
-                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted/70"
+                className="min-w-0 flex-1 bg-transparent text-right text-sm outline-none placeholder:text-muted/70"
               />
             </span>
           </label>
@@ -186,7 +186,7 @@ export function SupportDashboardPage() {
               title={agentQueueLabels[queue]}
               description={queueDescriptions[queue]}
               cases={query.data?.items ?? []}
-              isLoading={query.isLoading}
+              isLoading={query.isLoading && !query.data}
               isFetching={query.isFetching}
               isError={query.isError}
               onRetry={() => void query.refetch()}
@@ -196,19 +196,6 @@ export function SupportDashboardPage() {
           );
         })}
       </div>
-      {Object.values(queues).some((query) => query.isFetching) && (
-        <p
-          role="status"
-          className="inline-flex items-center gap-1.5 text-xs text-muted"
-        >
-          <LoaderCircle
-            size={13}
-            className="animate-spin motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-          اطلاعات صف‌ها به‌روز می‌شود…
-        </p>
-      )}
     </section>
   );
 }

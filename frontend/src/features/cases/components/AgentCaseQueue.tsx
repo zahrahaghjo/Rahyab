@@ -35,9 +35,18 @@ const statusLabels = {
 const statusTones = {
   ai_handling: 'info',
   waiting_agent: 'warning',
-  in_progress: 'info',
-  closed: 'success',
+  in_progress: 'brand',
+  closed: 'neutral',
 } as const;
+
+const queueStyles: Record<
+  AgentQueue,
+  { strip: string; countTone: 'warning' | 'brand' | 'neutral' }
+> = {
+  waiting: { strip: 'bg-amber-400', countTone: 'warning' },
+  assigned: { strip: 'bg-brand', countTone: 'brand' },
+  closed: { strip: 'bg-muted/40', countTone: 'neutral' },
+};
 
 function formatUpdatedAt(value: string) {
   return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
@@ -60,13 +69,17 @@ export function AgentCaseQueue({
 }: AgentCaseQueueProps) {
   return (
     <Card className="min-w-0 overflow-hidden">
+      <span
+        className={`block h-1 ${queueStyles[queue].strip}`}
+        aria-hidden="true"
+      />
       <div className="flex items-start justify-between gap-3 border-b border-line/70 px-4 py-4 sm:px-5">
         <div>
           <h2 className="font-bold text-ink">{title}</h2>
           <p className="mt-1 text-xs leading-5 text-muted">{description}</p>
         </div>
         <Badge
-          tone={cases.length ? 'info' : 'neutral'}
+          tone={cases.length ? queueStyles[queue].countTone : 'neutral'}
           aria-label={`${cases.length} پرونده`}
         >
           {cases.length}
@@ -96,7 +109,10 @@ export function AgentCaseQueue({
       ) : (
         <ul aria-label={`${title} list`} className="divide-y divide-line/70">
           {cases.map((caseItem) => (
-            <li key={caseItem.id} className="p-4 sm:p-5">
+            <li
+              key={caseItem.id}
+              className="p-4 transition-colors hover:bg-page/40 sm:p-5"
+            >
               <Link
                 to={`/agent/cases/${caseItem.id}`}
                 aria-label={`باز کردن پرونده ${caseItem.tracking_code}`}
@@ -171,11 +187,6 @@ export function AgentCaseQueue({
             </li>
           ))}
         </ul>
-      )}
-      {isFetching && !isLoading && (
-        <p className="border-t border-line/70 px-4 py-2 text-[11px] text-muted">
-          در حال به‌روزرسانی…
-        </p>
       )}
       <span className="sr-only">صف: {queue}</span>
     </Card>

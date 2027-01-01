@@ -31,6 +31,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import { ErrorState } from '../components/common/ErrorState';
 import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
+import { SelectField } from '../components/common/SelectField';
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useAuth } from '../features/auth';
 import type { AgentCaseDetail } from '../features/cases/types';
@@ -44,8 +45,8 @@ import { formatDateTime, formatTime } from '../utils/formatDate';
 const caseStatusMeta = {
   ai_handling: { label: 'در حال بررسی هوشمند', tone: 'info' },
   waiting_agent: { label: 'در انتظار کارشناس', tone: 'warning' },
-  in_progress: { label: 'در حال پیگیری', tone: 'info' },
-  closed: { label: 'بسته‌شده', tone: 'success' },
+  in_progress: { label: 'در حال پیگیری', tone: 'brand' },
+  closed: { label: 'بسته‌شده', tone: 'neutral' },
 } as const;
 
 const roleLabels: Record<string, string> = {
@@ -452,14 +453,30 @@ export function SupportCasePage() {
                 messages.map((message) => (
                   <li
                     key={message.id}
-                    className="max-w-[90%] rounded-2xl border border-line bg-page/70 px-4 py-3 sm:max-w-[80%]"
+                    className={`w-fit max-w-[90%] rounded-2xl border px-4 py-3 sm:max-w-[80%] ${
+                      message.role === 'passenger'
+                        ? 'me-auto border-line bg-page/70'
+                        : message.role === 'assistant'
+                          ? 'ms-auto border-brand/20 bg-brand-tint'
+                          : 'ms-auto border-sky-200/70 bg-sky-50'
+                    }`}
                   >
                     <div className="flex items-center gap-2 text-xs text-muted">
-                      {message.role === 'assistant' ? (
-                        <Headset size={14} aria-hidden="true" />
-                      ) : (
-                        <UserRound size={14} aria-hidden="true" />
-                      )}
+                      <span
+                        className={
+                          message.role === 'passenger'
+                            ? 'text-muted'
+                            : message.role === 'assistant'
+                              ? 'text-brand'
+                              : 'text-sky-700'
+                        }
+                      >
+                        {message.role === 'assistant' ? (
+                          <Headset size={14} aria-hidden="true" />
+                        ) : (
+                          <UserRound size={14} aria-hidden="true" />
+                        )}
+                      </span>
                       <span>
                         {message.role === 'passenger'
                           ? caseItem.passenger.username
@@ -543,7 +560,7 @@ export function SupportCasePage() {
 
         <aside
           data-testid="case-sidebar"
-          className="contents xl:order-2 xl:col-start-2 xl:row-start-1 xl:flex xl:h-full xl:min-h-0 xl:flex-col xl:gap-4 xl:overflow-y-auto xl:overscroll-contain xl:pe-1"
+          className="contents xl:order-2 xl:col-start-2 xl:row-start-1 xl:flex xl:h-full xl:min-h-0 xl:flex-col xl:gap-4 xl:overflow-y-auto xl:overscroll-contain xl:pb-3 xl:pe-1"
         >
           <Card
             data-testid="case-summary-section"
@@ -586,28 +603,28 @@ export function SupportCasePage() {
                   <ArrowLeftRight size={14} aria-hidden="true" />
                   ارجاع به کارشناس دیگر
                 </h3>
-                <label className="block text-xs text-muted">
+                <div className="text-xs text-muted">
                   کارشناس مقصد
-                  <select
-                    aria-label="کارشناس مقصد"
+                  <SelectField
+                    className="mt-1"
+                    ariaLabel="کارشناس مقصد"
                     value={targetAgentId}
                     disabled={assignState.isLoading}
-                    onChange={(event) => {
-                      setTargetAgentId(event.target.value);
+                    options={[
+                      { value: '', label: 'انتخاب کارشناس' },
+                      ...(agentsQuery.data ?? [])
+                        .filter((agent) => agent.id !== user?.id)
+                        .map((agent) => ({
+                          value: agent.id,
+                          label: agent.username,
+                        })),
+                    ]}
+                    onChange={(value) => {
+                      setTargetAgentId(value);
                       assignKey.current = null;
                     }}
-                    className="mt-1 min-h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand"
-                  >
-                    <option value="">انتخاب کارشناس</option>
-                    {(agentsQuery.data ?? [])
-                      .filter((agent) => agent.id !== user?.id)
-                      .map((agent) => (
-                        <option key={agent.id} value={agent.id}>
-                          {agent.username}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                  />
+                </div>
                 <label className="block text-xs text-muted">
                   دلیل ارجاع
                   <textarea

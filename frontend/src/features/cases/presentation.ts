@@ -24,13 +24,13 @@ export const caseStatusMeta: Record<
   },
   in_progress: {
     label: 'در حال پیگیری',
-    tone: 'info',
-    accentClass: 'bg-sky-400',
+    tone: 'brand',
+    accentClass: 'bg-brand',
   },
   closed: {
     label: 'بسته شده',
-    tone: 'success',
-    accentClass: 'bg-emerald-500',
+    tone: 'neutral',
+    accentClass: 'bg-muted',
   },
 };
 

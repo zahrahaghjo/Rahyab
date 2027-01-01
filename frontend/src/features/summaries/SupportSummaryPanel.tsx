@@ -90,9 +90,13 @@ export function SupportSummaryPanel({
   const [notice, setNotice] = useState('');
 
   const summary = summaryQuery.data;
+  const summaryError = summaryQuery.error;
   const missing =
-    summaryQuery.isError &&
-    getApiErrorCode(summaryQuery.error) === 'SUMMARY_NOT_FOUND';
+    getApiErrorCode(summaryError) === 'SUMMARY_NOT_FOUND';
+  // Polling refetches set status back to pending while keeping the last error,
+  // so only treat the very first request as a full-panel loading state.
+  const initialLoading =
+    summaryQuery.isLoading && !summaryError && !summary;
   const draft =
     storedDraft.key === key ? storedDraft.draft : readStoredDraft(key);
   const dirty = draft !== null;
@@ -239,12 +243,12 @@ export function SupportSummaryPanel({
         )}
       </div>
 
-      {summaryQuery.isLoading ? (
+      {initialLoading ? (
         <LoadingState label="در حال دریافت خلاصه..." />
-      ) : summaryQuery.isError && !missing ? (
+      ) : summaryError && !missing ? (
         <ErrorState
           title="دریافت خلاصه ناموفق بود"
-          message={getApiErrorMessage(summaryQuery.error)}
+          message={getApiErrorMessage(summaryError)}
           onRetry={() => void summaryQuery.refetch()}
           isRetrying={summaryQuery.isFetching}
         />
