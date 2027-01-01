@@ -491,6 +491,11 @@ describe('Lost items management page', () => {
       within(list).getByRole('columnheader', { name: 'کد رهگیری' }),
     ).not.toBeNull();
     expect(
+      within(list).getByRole('columnheader', { name: 'خودرو' }),
+    ).not.toBeNull();
+    expect(within(list).getByText('سمند')).not.toBeNull();
+    expect(within(list).getByText('TEST-1')).not.toBeNull();
+    expect(
       within(list).getByRole('columnheader', { name: 'شرح' }),
     ).not.toBeNull();
     expect(

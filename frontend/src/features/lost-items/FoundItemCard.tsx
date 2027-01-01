@@ -97,8 +97,13 @@ export function ReportRow({
   onUpdated?: (report: FoundReport) => void;
 }) {
   const [updateReport] = useUpdateFoundReportMutation();
-  const { data: vehicles = [], isLoading: vehiclesLoading } =
-    useGetVehiclesQuery();
+  const {
+    data: vehicles = [],
+    isLoading: vehiclesLoading,
+    isError: vehiclesError,
+    refetch: refetchVehicles,
+  } = useGetVehiclesQuery();
+  const vehicle = vehicles.find((item) => item.id === report.vehicle_id);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState<ReportEditValues>(() =>
@@ -220,6 +225,24 @@ export function ReportRow({
             {report.tracking_code}
           </span>
         </td>
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+          <span className="text-xs text-muted md:hidden">خودرو: </span>
+          {vehicle ? (
+            <span className="inline-flex flex-wrap items-center gap-x-1 text-ink md:text-[13px]">
+              <span>{vehicle.model}</span>
+              <span aria-hidden="true">·</span>
+              <bdi dir="ltr">{vehicle.plate_number}</bdi>
+            </span>
+          ) : vehiclesLoading ? (
+            <span className="text-xs text-muted">در حال دریافت…</span>
+          ) : vehiclesError ? (
+            <span className="text-xs text-red-700">
+              دریافت خودرو ناموفق بود
+            </span>
+          ) : (
+            <span className="text-xs text-muted">خودرو یافت نشد</span>
+          )}
+        </td>
         <td className="block px-4 py-1.5 align-top md:table-cell md:w-[26%] md:min-w-[12rem] md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">شرح: </span>
           <p className="text-sm leading-6 text-ink md:text-[13px] md:leading-6">
@@ -312,7 +335,7 @@ export function ReportRow({
       {notice && (
         <tr className="block md:table-row">
           <td
-            colSpan={8}
+            colSpan={9}
             className="block px-4 pb-3 md:table-cell md:px-4 md:pb-4"
           >
             <p
@@ -413,7 +436,7 @@ export function ReportRow({
                 <SelectField
                   className="mt-1.5"
                   ariaLabel={`وسیله نقلیه گزارش ${report.tracking_code}`}
-                  disabled={submitting || vehiclesLoading}
+                  disabled={submitting || vehiclesLoading || vehiclesError}
                   value={values.vehicleId}
                   options={[
                     { value: '', label: 'انتخاب وسیله نقلیه' },
@@ -424,6 +447,21 @@ export function ReportRow({
                   ]}
                   onChange={(value) => updateField('vehicleId', value)}
                 />
+                {vehiclesError && (
+                  <span
+                    role="alert"
+                    className="mt-1 block text-xs text-red-700"
+                  >
+                    دریافت خودروها ناموفق بود.{' '}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void refetchVehicles()}
+                    >
+                      دوباره تلاش کنید
+                    </button>
+                  </span>
+                )}
                 {fieldError('vehicleId')}
               </label>
               <label className="text-sm font-medium text-ink">

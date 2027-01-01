@@ -118,6 +118,14 @@ function createServer(options?: {
         return jsonResponse(agent);
       }
 
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: vehicleA, model: 'سمند', plate_number: 'TEST-A' },
+          { id: vehicleB, model: 'پژو', plate_number: 'TEST-B' },
+          { id: vehicleC, model: 'اتوبوس', plate_number: 'TEST-C' },
+        ]);
+      }
+
       if (path === '/api/v1/found-reports' && method === 'GET') {
         urls.push(parsed);
         if (options?.networkError) throw new TypeError('Failed to fetch');
@@ -228,7 +236,7 @@ describe('Driver report search and filters', () => {
     await waitForInitialList();
 
     fireEvent.change(
-      screen.getByRole('textbox', { name: 'فیلتر بر اساس وسیله' }),
+      screen.getByRole('combobox', { name: 'فیلتر بر اساس وسیله نقلیه' }),
       { target: { value: vehicleA } },
     );
     await waitFor(() =>
@@ -288,7 +296,7 @@ describe('Driver report search and filters', () => {
       { target: { value: 'F-111111' } },
     );
     fireEvent.change(
-      screen.getByRole('textbox', { name: 'فیلتر بر اساس وسیله' }),
+      screen.getByRole('combobox', { name: 'فیلتر بر اساس وسیله نقلیه' }),
       { target: { value: vehicleA } },
     );
     fireEvent.change(
@@ -329,7 +337,7 @@ describe('Driver report search and filters', () => {
       { target: { value: 'F-111111' } },
     );
     fireEvent.change(
-      screen.getByRole('textbox', { name: 'فیلتر بر اساس وسیله' }),
+      screen.getByRole('combobox', { name: 'فیلتر بر اساس وسیله نقلیه' }),
       { target: { value: vehicleA } },
     );
     fireEvent.change(
@@ -366,9 +374,9 @@ describe('Driver report search and filters', () => {
     ).toBe('');
     expect(
       (
-        screen.getByRole('textbox', {
-          name: 'فیلتر بر اساس وسیله',
-        }) as HTMLInputElement
+        screen.getByRole('combobox', {
+          name: 'فیلتر بر اساس وسیله نقلیه',
+        }) as HTMLSelectElement
       ).value,
     ).toBe('');
     expect(
@@ -436,48 +444,42 @@ describe('Driver report search and filters', () => {
     expect(screen.queryByText('F-111111')).toBeNull();
   });
 
-  it('validates the vehicle filter UUID without issuing invalid requests', async () => {
+  it('filters using a registered vehicle selected by model and plate', async () => {
     const server = createServer();
     renderPage(server);
     await waitForInitialList();
-    const requestCount = server.urls.length;
-
-    fireEvent.change(
-      screen.getByRole('textbox', { name: 'فیلتر بر اساس وسیله' }),
-      { target: { value: 'not-a-uuid' } },
-    );
+    const vehicleFilter = screen.getByRole('combobox', {
+      name: 'فیلتر بر اساس وسیله نقلیه',
+    }) as HTMLSelectElement;
     expect(
-      await screen.findByText('شناسه وسیله باید یک UUID معتبر باشد.'),
-    ).not.toBeNull();
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    expect(server.urls.length).toBe(requestCount);
-    expect(screen.getByText('F-111111')).not.toBeNull();
+      vehicleFilter.querySelector(`option[value="${vehicleA}"]`)?.textContent,
+    ).toBe('سمند — TEST-A');
+    fireEvent.change(vehicleFilter, { target: { value: vehicleA } });
+    await waitFor(() =>
+      expect(lastReportsUrl(server)?.searchParams.get('vehicle_id')).toBe(
+        vehicleA,
+      ),
+    );
   });
 
-  it('keeps the previous valid vehicle filter while an edit is invalid', async () => {
+  it('clears the selected vehicle filter without sending a vehicle ID', async () => {
     const server = createServer();
     renderPage(server);
     await waitForInitialList();
 
-    const vehicleInput = screen.getByRole('textbox', {
-      name: 'فیلتر بر اساس وسیله',
+    const vehicleFilter = screen.getByRole('combobox', {
+      name: 'فیلتر بر اساس وسیله نقلیه',
     });
-    fireEvent.change(vehicleInput, { target: { value: vehicleA } });
+    fireEvent.change(vehicleFilter, { target: { value: vehicleA } });
     await waitFor(() =>
       expect(lastReportsUrl(server)?.searchParams.get('vehicle_id')).toBe(
         vehicleA,
       ),
     );
     await waitFor(() => expect(screen.queryByText('F-222222')).toBeNull());
-    const filteredRequests = server.urls.length;
-
-    fireEvent.change(vehicleInput, { target: { value: `${vehicleA}x` } });
-    expect(
-      await screen.findByText('شناسه وسیله باید یک UUID معتبر باشد.'),
-    ).not.toBeNull();
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    expect(server.urls.length).toBe(filteredRequests);
+    fireEvent.change(vehicleFilter, { target: { value: '' } });
+    expect((vehicleFilter as HTMLSelectElement).value).toBe('');
     expect(screen.getByText('F-111111')).not.toBeNull();
-    expect(screen.queryByText('F-222222')).toBeNull();
+    expect(screen.getByText('F-222222')).not.toBeNull();
   });
 });
