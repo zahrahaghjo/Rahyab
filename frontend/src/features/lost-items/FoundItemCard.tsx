@@ -1,3 +1,4 @@
+import { toast } from '@yusufceng1z/ding-react';
 import {
   Check,
   Clock3,
@@ -117,7 +118,6 @@ export function ReportRow({
     {},
   );
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [matchesVersion, setMatchesVersion] = useState(0);
   const submitLock = useRef(false);
@@ -140,7 +140,6 @@ export function ReportRow({
     setValues(reportEditValues(report));
     setValidationErrors({});
     setError('');
-    setNotice('');
     setEditing(true);
   }
 
@@ -159,7 +158,6 @@ export function ReportRow({
     if (Object.keys(nextErrors).length > 0) return;
 
     setError('');
-    setNotice('');
     submitLock.current = true;
     setSubmitting(true);
     const seq = ++requestSeq.current;
@@ -186,7 +184,7 @@ export function ReportRow({
       }
       if (Object.keys(body).length === 0) {
         setEditing(false);
-        setNotice('تغییری برای ذخیره وجود نداشت.');
+        toast.info('تغییری برای ذخیره وجود نداشت.');
         return;
       }
       const updated = await updateReport({
@@ -198,7 +196,7 @@ export function ReportRow({
       setValues(reportEditValues(updated));
       setMatchesVersion((value) => value + 1);
       onUpdated?.(updated);
-      setNotice('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.');
+      toast.success('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.');
     } catch (caught) {
       if (seq === requestSeq.current) setError(getApiErrorMessage(caught));
     } finally {
@@ -351,21 +349,6 @@ export function ReportRow({
           </div>
         </td>
       </tr>
-      {notice && (
-        <tr className="block md:table-row">
-          <td
-            colSpan={9}
-            className="block px-4 pb-3 md:table-cell md:px-4 md:pb-4"
-          >
-            <p
-              role="status"
-              className="rounded-lg bg-emerald-50 p-2 text-xs text-emerald-900"
-            >
-              {notice}
-            </p>
-          </td>
-        </tr>
-      )}
       {detailsOpen && (
         <Modal
           ariaLabel={`جزئیات گزارش ${report.tracking_code}`}

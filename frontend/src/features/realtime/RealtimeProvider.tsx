@@ -51,7 +51,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     <>
       {children}
       <Toaster
-        position="top-left"
+        position="bottom-center"
         theme="light"
         labels={{ region: 'اعلان‌ها', dismiss: 'بستن اعلان' }}
       />

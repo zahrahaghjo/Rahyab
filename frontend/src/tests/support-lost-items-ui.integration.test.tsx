@@ -1,3 +1,4 @@
+import { toast } from '@yusufceng1z/ding-react';
 import {
   fireEvent,
   render,
@@ -7,7 +8,7 @@ import {
 } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAppStore } from '../app/store';
 import { AuthProvider } from '../features/auth';
@@ -17,6 +18,19 @@ import type {
   ReportCaseMatch,
 } from '../features/lost-items/types';
 import { appRoutes } from '../routes/AppRoutes';
+
+let successToast: ReturnType<typeof vi.spyOn>;
+let errorToast: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  successToast = vi.spyOn(toast, 'success');
+  errorToast = vi.spyOn(toast, 'error');
+});
+
+afterEach(() => {
+  toast.dismiss();
+  vi.restoreAllMocks();
+});
 
 const agent: AuthUser = {
   id: 'agent-id',
@@ -288,10 +302,6 @@ describe('Support lost-items management fixes', () => {
     );
     expect(refreshButton.textContent).toContain('در حال به‌روزرسانی…');
     expect(refreshButton.getAttribute('aria-busy')).toBe('true');
-    expect(await screen.findByRole('status')).toHaveProperty(
-      'textContent',
-      'در حال به‌روزرسانی…',
-    );
 
     release();
     await waitFor(() =>
@@ -302,6 +312,11 @@ describe('Support lost-items management fixes', () => {
     expect(
       await screen.findByText('گزارش تازه پس از به‌روزرسانی'),
     ).not.toBeNull();
+    await waitFor(() =>
+      expect(successToast).toHaveBeenCalledWith(
+        'فهرست گزارش‌ها به‌روزرسانی شد.',
+      ),
+    );
   });
 
   it('shows an error and keeps existing data when refresh fails, then recovers', async () => {
@@ -315,21 +330,27 @@ describe('Support lost-items management fixes', () => {
       }),
     );
 
-    expect(
-      await screen.findByText('به‌روزرسانی فهرست گزارش‌ها ناموفق بود.'),
-    ).not.toBeNull();
+    await waitFor(() =>
+      expect(errorToast).toHaveBeenCalledWith(
+        'به‌روزرسانی فهرست گزارش‌ها ناموفق بود.',
+        expect.objectContaining({
+          description: expect.any(String),
+          action: expect.objectContaining({ label: 'تلاش دوباره' }),
+        }),
+      ),
+    );
     expect(screen.getByText(baseReport.description)).not.toBeNull();
 
     server.clearRefreshFailure();
     server.setDescription('گزارش تازه پس از به‌روزرسانی');
-    fireEvent.click(screen.getByRole('button', { name: 'تلاش دوباره' }));
+    const description = errorToast.mock.calls[0][1] as {
+      action?: { onClick: () => void };
+    };
+    description.action?.onClick();
 
     expect(
       await screen.findByText('گزارش تازه پس از به‌روزرسانی'),
     ).not.toBeNull();
-    expect(
-      screen.queryByText('به‌روزرسانی فهرست گزارش‌ها ناموفق بود.'),
-    ).toBeNull();
   });
 
   it('edits report notes, saves them, and shows them after reopening the record', async () => {
@@ -346,9 +367,11 @@ describe('Support lost-items management fixes', () => {
     fireEvent.change(notes, { target: { value: 'یادداشت تازه گزارش' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
 
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await waitFor(() =>
+      expect(successToast).toHaveBeenCalledWith(
+        'گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.',
+      ),
+    );
     expect(server.patchBodies).toEqual([{ description: 'یادداشت تازه گزارش' }]);
     expect(await screen.findByText('یادداشت تازه گزارش')).not.toBeNull();
     expect(server.getReport().description).toBe('یادداشت تازه گزارش');

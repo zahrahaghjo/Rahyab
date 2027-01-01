@@ -5,9 +5,10 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { toast } from '@yusufceng1z/ding-react';
 import { Provider } from 'react-redux';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAppStore } from '../app/store';
 import { AuthProvider } from '../features/auth';
@@ -17,6 +18,26 @@ import type {
   ReportCaseMatch,
 } from '../features/lost-items/types';
 import { appRoutes } from '../routes/AppRoutes';
+
+let successToast: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  successToast = vi.spyOn(toast, 'success');
+});
+
+afterEach(() => {
+  toast.dismiss();
+  vi.restoreAllMocks();
+});
+
+async function expectUpdateToast() {
+  await waitFor(() =>
+    expect(successToast).toHaveBeenCalledWith(
+      'گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.',
+    ),
+  );
+  successToast.mockClear();
+}
 
 const agent: AuthUser = {
   id: 'agent-id',
@@ -309,9 +330,7 @@ describe('Driver report update and matching refresh', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
 
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     expect(
       await screen.findByText('کوله‌پشتی مشکی با بند چرمی'),
     ).not.toBeNull();
@@ -366,9 +385,7 @@ describe('Driver report update and matching refresh', () => {
 
     expect(await screen.findByText('شرح گزارش را وارد کنید.')).not.toBeNull();
     expect(screen.getByText('محل گزارش را وارد کنید.')).not.toBeNull();
-    expect(
-      screen.getByText('وسیله نقلیه را انتخاب کنید.'),
-    ).not.toBeNull();
+    expect(screen.getByText('وسیله نقلیه را انتخاب کنید.')).not.toBeNull();
     expect(screen.getByText('زمان پیدا شدن را وارد کنید.')).not.toBeNull();
     expect(server.patchBodies).toHaveLength(0);
   });
@@ -401,9 +418,7 @@ describe('Driver report update and matching refresh', () => {
     expect(server.getMatchesRequests()).toBe(matchesBeforeFailure);
 
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     await openDetails();
     expect(await screen.findByText('RY-NEW111')).not.toBeNull();
     expect(screen.queryByText('RY-OLD111')).toBeNull();
@@ -420,9 +435,7 @@ describe('Driver report update and matching refresh', () => {
     let description = await openReportEditor();
     fireEvent.change(description, { target: { value: 'توضیح اول' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     await openDetails();
     expect(await screen.findByText('RY-NEW111')).not.toBeNull();
     closeDetails();
@@ -438,9 +451,7 @@ describe('Driver report update and matching refresh', () => {
       target: { value: 'صندلی جلو' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
 
     expect(await screen.findByText('توضیح دوم')).not.toBeNull();
     expect(screen.getByText('صندلی جلو')).not.toBeNull();
@@ -473,7 +484,7 @@ describe('Driver report update and matching refresh', () => {
     const description = await openReportEditor();
     fireEvent.change(description, { target: { value: 'شرح تازه' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
-    await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.');
+    await expectUpdateToast();
 
     await openDetails();
     expect(
@@ -505,9 +516,7 @@ describe('Driver report update and matching refresh', () => {
     let description = await openReportEditor();
     fireEvent.change(description, { target: { value: 'ویرایش اول' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
 
     await openDetails();
     closeDetails();
@@ -540,9 +549,7 @@ describe('Driver report update and matching refresh', () => {
     fireEvent.change(description, { target: { value: 'شرح بدون تطبیق' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
 
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     expect(screen.getByText('شرح بدون تطبیق')).not.toBeNull();
     expect(screen.getByText('F-123456')).not.toBeNull();
 
@@ -567,9 +574,7 @@ describe('Driver report update and matching refresh', () => {
     fireEvent.change(description, { target: { value: 'شرح نمایش فوری' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره گزارش' }));
 
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     expect(await screen.findByText('شرح نمایش فوری')).not.toBeNull();
     expect(screen.queryByText('کوله‌پشتی مشکی')).toBeNull();
     expect(screen.getByText('F-123456')).not.toBeNull();
@@ -602,9 +607,7 @@ describe('Driver report update and matching refresh', () => {
       ).disabled,
     ).toBe(true);
     releasePatch();
-    expect(
-      await screen.findByText('گزارش به‌روزرسانی شد و نتایج تطبیق تازه شد.'),
-    ).not.toBeNull();
+    await expectUpdateToast();
     expect(server.patchBodies).toHaveLength(1);
   });
 });

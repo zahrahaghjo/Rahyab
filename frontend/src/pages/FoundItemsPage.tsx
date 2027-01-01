@@ -1,3 +1,4 @@
+import { toast } from '@yusufceng1z/ding-react';
 import { LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useState } from 'react';
 
@@ -113,7 +114,18 @@ export function FoundItemsPage() {
 
   async function handleRefresh() {
     setNotice(null);
-    await Promise.allSettled([query.refetch(), refetchVehicles()]);
+    try {
+      await Promise.all([query.refetch().unwrap(), refetchVehicles().unwrap()]);
+      toast.success('فهرست گزارش‌ها به‌روزرسانی شد.');
+    } catch (caught) {
+      toast.error('به‌روزرسانی فهرست گزارش‌ها ناموفق بود.', {
+        description: getApiErrorMessage(caught),
+        action: {
+          label: 'تلاش دوباره',
+          onClick: () => void handleRefresh(),
+        },
+      });
+    }
   }
 
   return (
@@ -299,23 +311,6 @@ export function FoundItemsPage() {
         )}
       </Card>
 
-      {query.isError && query.data && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
-        >
-          <span>به‌روزرسانی فهرست گزارش‌ها ناموفق بود.</span>
-          <button
-            type="button"
-            className="underline disabled:opacity-60"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-          >
-            تلاش دوباره
-          </button>
-        </div>
-      )}
-
       {query.isLoading ? (
         <Card className="p-4">
           <LoadingState label="در حال دریافت گزارش‌ها..." />
@@ -384,11 +379,6 @@ export function FoundItemsPage() {
             disabled={query.isFetching}
           />
         </>
-      )}
-      {refreshing && !query.isLoading && (
-        <p role="status" className="text-xs text-muted">
-          در حال به‌روزرسانی…
-        </p>
       )}
       <p className="sr-only">{reports.length} گزارش نمایش داده شد.</p>
     </section>
