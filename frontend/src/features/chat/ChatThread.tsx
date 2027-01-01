@@ -48,6 +48,7 @@ export function ChatThread({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [sending, setSending] = useState(false);
+  const [liveReplyId, setLiveReplyId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
@@ -106,6 +107,7 @@ export function ChatThread({
   }, [caseId, fetchPage, refreshToken]);
 
   function upsertAssistant(id: string, nextContent: string) {
+    setLiveReplyId(id);
     setMessages((current) => {
       const existing = current.find((item) => item.id === id);
       const assistantMessage: CaseMessage = {
@@ -336,7 +338,10 @@ export function ChatThread({
                     <span>پاسخ ناتمام ماند؛ می‌توانید دوباره تلاش کنید.</span>
                   </span>
                 ) : isAssistant ? (
-                  <GeneratedText text={message.content} />
+                  <GeneratedText
+                    text={message.content}
+                    live={message.id === liveReplyId && !isInterrupted}
+                  />
                 ) : (
                   message.content
                 )}
