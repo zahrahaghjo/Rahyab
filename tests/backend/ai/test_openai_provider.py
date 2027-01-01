@@ -368,6 +368,15 @@ async def test_invalid_database_or_unicode_text_never_reaches_chat(text, stream)
                 await provider.complete(MESSAGES)
 
 
+@pytest.mark.parametrize("content", [None, ""])
+async def test_nullable_metadata_after_stop(content):
+    metadata = {"content": content, "role": None, "tool_calls": None, "audio": None}
+    tail = event({"choices": [{"delta": metadata, "finish_reason": None}]})
+    body = Body(delta("رنگ؟"), STOP, tail, DONE)
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        assert [part async for part in provider.stream(MESSAGES)] == ["رنگ؟"]
+
+
 async def test_usage_without_choices_after_stop():
     body = Body(delta("رنگ؟"), STOP, event({"usage": {"total_tokens": 9}}), DONE)
     async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:

@@ -155,3 +155,31 @@ async def test_provider_error_propagates_without_retry():
         await generate_follow_up(context, provider, expected_case_id=context.case_id)
     assert caught.value is error
     assert len(provider.calls) == 1
+
+
+async def test_mock_moves_on_after_unknown_answers_and_does_not_repeat():
+    from app.ai.mock_provider import MockProvider
+
+    provider = MockProvider(chunk_delay=0)
+    turns = []
+    for answer, expected in [
+        ("کیف چرمی", "رنگ"),
+        ("یادم نیست", "نشونه"),
+        ("لوگوی گلدوزی شده", "کجای ماشین"),
+        ("نمی‌دانم", "ممنون"),
+    ]:
+        turns.append(("passenger", answer))
+        ctx = conversation(*turns)
+        reply = await generate_follow_up(ctx, provider, expected_case_id=ctx.case_id)
+        assert expected in reply
+        assert reply.count("؟") == int(expected != "ممنون")
+        turns.append(("assistant", reply))
+
+
+async def test_mock_skips_given_color_and_location():
+    from app.ai.mock_provider import MockProvider
+
+    ctx = conversation(("passenger", "کیف چرمی سرمه‌ای روی صندلی عقب بود"))
+    reply = await generate_follow_up(ctx, MockProvider(), expected_case_id=ctx.case_id)
+    assert "نشونه" in reply
+    assert "رنگ" not in reply and "کجای" not in reply

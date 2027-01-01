@@ -20,12 +20,20 @@ class MockProvider:
     @staticmethod
     def _chunks(messages: Sequence[ModelMessage]) -> tuple[str, ...]:
         report = _report(messages)
-        location = any(word in report for word in ("صندلی", "صندوق", "داشبورد"))
-        detail = any(word in report for word in ("بند", "سگک", "برچسب", "لکه", "زیپ"))
+        asked = " ".join(m.content for m in messages if m.role == "assistant")
+        location = "کجای ماشین" in asked or any(
+            word in report for word in ("صندلی", "صندوق", "داشبورد", "کف ماشین")
+        )
+        detail = "نشونهٔ خاصی" in asked or any(
+            word in report for word in ("بند", "سگک", "برچسب", "لکه", "زیپ", "لوگو", "خط و خش")
+        )
         material = any(word in report for word in ("چرمی", "پارچه‌ای", "فلزی", "پلاستیکی"))
-        if material and not (detail or location) and not any(
-            color in report for color in ("مشکی", "سیاه", "قهوه", "قرمز", "آبی", "سبز", "سفید", "زرد", "خاکستری", "طوسی", "رنگ")
-        ):
+        colors = (
+            "مشکی", "سیاه", "قهوه", "قرمز", "آبی", "سبز", "سفید", "زرد", "خاکستری",
+            "طوسی", "سرمه", "صورتی", "نارنجی", "بنفش", "کرم", "طلایی", "نقره", "رنگ",
+        )
+        color_known = "چه رنگی" in asked or any(color in report for color in colors)
+        if material and not (detail or location or color_known):
             return ("وسیلهٔ ", "شما ", "چه رنگی ", "بود؟")
         if location and detail:
             return ("ممنون ", "که جزئیات ", "وسیله رو ", "گفتید.")

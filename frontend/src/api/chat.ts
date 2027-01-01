@@ -43,6 +43,17 @@ export function chatApi(caseId: string) {
   }
 
   return {
+    async followup(
+      content: string,
+      client_message_id: string,
+      signal: AbortSignal,
+    ) {
+      const res = await request('/chat/messages', signal, {
+        content,
+        client_message_id,
+      });
+      return res.json();
+    },
     async history(signal: AbortSignal) {
       const result: Turn[] = [];
       for (let page = 1; ; page++) {

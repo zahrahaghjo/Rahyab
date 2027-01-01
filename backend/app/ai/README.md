@@ -33,6 +33,11 @@ Use a trusted HTTPS API root without credentials, query, fragment or completion
 suffix. Real mode requires valid configuration and fails closed. Never put
 credentials in the browser, logs or version control. The adapter sends one
 POST per attempt to `{LLM_BASE_URL}/chat/completions`, with redirects disabled.
+Summary calls use JSON object mode and strict local validation of all three fields.
+For AvalAI DeepSeek v4 summaries, thinking is disabled to keep commentary out of
+the JSON. Passenger streaming uses the normal text protocol. Invalid summaries
+fail without storing a draft or automatically issuing a second request.
+
 From `backend/`, `python -m scripts.evaluate_avalai --check-config` validates
 local settings offline. The synthetic evaluator requires explicit `--live`
 and one of `--follow-up`, `--stream` or `--summary` for a potentially billable
@@ -107,8 +112,10 @@ usage when available. Estimates are not billing measurements.
   to RetryPolicy. Check current before initial dispatch too. The async guard
   runs after backoff and before counting a retry. Keep polling and the final
   locked assignment check since a handoff can still race dispatch.
-- In `response.py::ChatResponse.events`, replace the local history estimate
-  with the expression above. Keep the synchronous on_attempt callback.
-  Update tuple-based test fixtures and verify takeover during backoff.
+- Verify takeover during backoff when updating tuple-based test fixtures.
+
+Chat logs use the model-facing message tuple for input estimates and the joined
+text deltas for output. The request counter includes safe transport retries.
+
 Cases saves the initial report without a ChatAttempt. The creation flow starts
 generation using the saved message UUID as `initial_message_id` on the chat stream.

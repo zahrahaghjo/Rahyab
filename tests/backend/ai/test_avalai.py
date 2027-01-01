@@ -76,11 +76,14 @@ def event(delta, reason=None):
     return "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
 
 
-def wire_body(request, stream):
+def wire_body(request, stream, *, summary=False):
     assert request.method == "POST"
     assert str(request.url) == "https://api.avalai.ir/v1/chat/completions"
     assert request.headers["authorization"] == "Bearer " + FAKE
     body = json.loads(request.content)
+    if summary:
+        assert body.pop("thinking") == {"type": "disabled"}
+        assert body.pop("response_format") == {"type": "json_object"}
     assert set(body) == {"model", "messages", "stream"}
     assert body["model"] == "deepseek-v4.1-flash" and body["stream"] is stream
     assert all(set(m) == {"role", "content"} for m in body["messages"])
@@ -173,7 +176,7 @@ async def test_structured_summary_uses_real_budget_and_correction(offline, capsy
     requests = offline(completion(json.dumps(SUMMARY, ensure_ascii=False)))
     assert await cli.main(["--live", "--summary", "--scenario", "corrected"]) == 0
     (request,) = requests
-    messages = wire_body(request, False)
+    messages = wire_body(request, False, summary=True)
     assert "بند فلزی" in messages[-2]["content"] and "سگکش شکسته" in messages[-2]["content"]
     assert "سرمه‌ای" in messages[-1]["content"]
     report = json.loads(capsys.readouterr().out)
@@ -320,6 +323,6 @@ async def test_default_synthetic_inputs(operation, name, offline, capsys):
     text = json.dumps(SUMMARY, ensure_ascii=False) if operation == "summary" else "چه رنگی بود؟"
     requests = offline(completion(text))
     assert await cli.main(["--live", "--" + operation]) == 0
-    messages = wire_body(requests[0], False)
+    messages = wire_body(requests[0], False, summary=operation == "summary")
     assert all(any(line in m["content"] for m in messages) for line in cli.SCENARIOS[name])
     assert json.loads(capsys.readouterr().out)["scenario"] == name

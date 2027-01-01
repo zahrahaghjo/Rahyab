@@ -22,6 +22,8 @@ import { mergeMessages } from './messages';
 import type { CaseMessage } from './types';
 
 interface ChatThreadProps {
+  supportChat?: boolean;
+  closed?: boolean;
   caseId: string;
   initialClientId?: string;
 }
@@ -33,7 +35,12 @@ const senderLabels = {
   system: 'سامانه',
 };
 
-export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
+export function ChatThread({
+  caseId,
+  initialClientId,
+  supportChat,
+  closed,
+}: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
   const api = useMemo(() => chatApi(caseId), [caseId]);
   const [messages, setMessages] = useState<CaseMessage[]>([]);
@@ -46,6 +53,7 @@ export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
   const [refreshToken, setRefreshToken] = useState(0);
   const initialStarted = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const pendingFollowup = useRef<{ content: string; id: string } | null>(null);
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -116,7 +124,33 @@ export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || sending || controller.current) return;
+    if (!content || sending || controller.current || closed) return;
+
+    if (supportChat) {
+      const abort = new AbortController();
+      controller.current = abort;
+      setSending(true);
+      setSendError('');
+      if (pendingFollowup.current?.content !== content) {
+        pendingFollowup.current = { content, id: crypto.randomUUID() };
+      }
+      try {
+        const message: CaseMessage = await api.followup(
+          content,
+          pendingFollowup.current.id,
+          abort.signal,
+        );
+        setMessages((current) => mergeMessages(current, [message]));
+        pendingFollowup.current = null;
+        setDraft('');
+      } catch {
+        setSendError('ارسال پیام به پشتیبانی ناموفق بود. دوباره تلاش کنید.');
+      } finally {
+        controller.current = null;
+        setSending(false);
+      }
+      return;
+    }
 
     const clientMessageId = crypto.randomUUID();
     setDraft('');
@@ -397,7 +431,7 @@ export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
           id="message"
           rows={1}
           value={draft}
-          disabled={sending}
+          disabled={sending || closed}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -424,7 +458,7 @@ export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
         ) : (
           <Button
             type="submit"
-            disabled={!draft.trim()}
+            disabled={closed || !draft.trim()}
             aria-label="ارسال پیام"
             className="shrink-0 px-3.5"
           >

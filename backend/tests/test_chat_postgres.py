@@ -301,3 +301,97 @@ async def test_initial_stream_uses_saved_question_once(client, accounts_and_trip
     assert len(calls) == 2
     assert calls[1] == [("user", "کیف چرمی"), ("assistant", "چه رنگی؟"), ("user", "کیف چرمی")]
     assert (await client.get(root + "/messages")).json()["total"] == 4
+
+
+@pytest.mark.asyncio
+async def test_four_chats_while_agent_saves_note(client, accounts_and_trips, monkeypatch, caplog):
+    """Page 9: observe actual SSE frames before HTTPX buffers the response."""
+    import logging
+    from time import monotonic
+
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app
+    from app.modules.chat.response import logger
+
+    monkeypatch.setenv("LLM_MODE", "mock")
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    caplog.set_level(logging.INFO, logger=logger.name)
+    ready = asyncio.Event()
+    first = set()
+
+    async def observe(scope, receive, send):
+        async def forward(event):
+            if b"event: text_delta" in event.get("body", b""):
+                first.add(scope["path"])
+                if len(first) == 4:
+                    ready.set()
+            await send(event)
+
+        await app(scope, receive, forward)
+
+    async def login(http, name):
+        result = await http.post(
+            "/api/v1/auth/login", json={"username": name, "password": name + "-password"}
+        )
+        assert result.status_code == 200
+
+    await login(client, "agent-a")
+    async with AsyncClient(
+        transport=ASGITransport(app=observe),
+        base_url="http://test",
+        headers={"Origin": "http://localhost:5173"},
+    ) as passenger:
+        await login(passenger, "passenger-a")
+        cases = []
+        for index in range(5):
+            report = f"کیف چرمی {index}"
+            created = await passenger.post("/api/v1/cases", json={
+                "trip_id": str(accounts_and_trips["passenger_a_shared_trip_id"]),
+                "item_type": "bag",
+                "description": report,
+                "client_message_id": str(uuid4()),
+            })
+            assert created.status_code == 201
+            root = "/api/v1/cases/" + created.json()["id"]
+            (question,) = (await passenger.get(root + "/messages")).json()["items"]
+            cases.append((root, question["id"], report))
+
+        support, _, _ = cases.pop()
+        assert (await passenger.post(support + "/escalate", json={})).status_code == 200
+        assert (await client.post(support + "/claim", json={})).status_code == 200
+        start = monotonic()
+        async with asyncio.TaskGroup() as group:
+            jobs = [
+                group.create_task(passenger.post(
+                    root + "/chat/stream", json={"initial_message_id": message_id}
+                ))
+                for root, message_id, _ in cases
+            ]
+            await asyncio.wait_for(ready.wait(), 6)
+            assert (await client.get(support + "/messages")).status_code == 200
+            notes = support + "/internal-notes"
+            saved = await client.post(
+                notes, json={"content": "private note", "client_message_id": str(uuid4())}
+            )
+            assert saved.status_code == 201
+            assert (await client.get(notes)).json()["total"] == 1
+            assert not any(job.done() for job in jobs)
+            logger.info("support_note_ms=%d", round((monotonic() - start) * 1000))
+
+        logs = {}
+        for record in caplog.records:
+            if record.name == logger.name and record.getMessage().startswith("chat="):
+                fields = dict(pair.split("=", 1) for pair in record.getMessage().split())
+                logs[fields["chat"]] = fields
+        assert len(logs) == 4
+        for job, (root, _, report) in zip(jobs, cases):
+            frames = job.result().text
+            assert frames.count("event: text_delta") == 4 and "event: message_end" in frames
+            reply, question = (await passenger.get(root + "/messages")).json()["items"]
+            assert question["content"] == report
+            assert reply["stream_status"] == "completed"
+            entry = logs[reply["id"]]
+            assert entry["requests"] == "1"
+            assert 900 <= int(entry["first_delta_ms"]) < 3000
+            assert 3900 <= int(entry["duration_ms"]) < 7000

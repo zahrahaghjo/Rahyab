@@ -277,6 +277,11 @@ export function CaseDetailPage() {
           </div>
 
           <ChatThread
+            supportChat={
+              caseItem.status === 'waiting_agent' ||
+              caseItem.status === 'in_progress'
+            }
+            closed={caseItem.status === 'closed'}
             key={caseItem.id}
             caseId={caseItem.id}
             initialClientId={

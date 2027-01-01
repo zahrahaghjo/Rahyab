@@ -32,7 +32,7 @@ const statusLabels = {
   draft: 'پیش‌نویس',
   approved: 'تأییدشده',
   rejected: 'ردشده',
-  stale: 'کهنه',
+  stale: 'قدیمی',
 } as const;
 
 const statusTones = {
@@ -89,7 +89,8 @@ export function SupportSummaryPanel({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const summary = summaryQuery.data;
+  const summary = summaryQuery.currentData;
+  const displayStatus = summary?.is_stale ? 'stale' : summary?.status;
   const missing =
     summaryQuery.isError &&
     getApiErrorCode(summaryQuery.error) === 'SUMMARY_NOT_FOUND';
@@ -227,10 +228,10 @@ export function SupportSummaryPanel({
         <h3 className="text-sm font-bold text-ink">
           خلاصه گفت‌وگو برای پشتیبانی
         </h3>
-        {summary && (
+        {summary && displayStatus && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={statusTones[summary.status]}>
-              {statusLabels[summary.status]}
+            <Badge tone={statusTones[displayStatus]}>
+              {statusLabels[displayStatus]}
             </Badge>
             <span className="text-[11px] text-muted">
               نسخه {summary.version}
@@ -382,7 +383,11 @@ export function SupportSummaryPanel({
                 onClick={() => void handleRegenerate()}
                 disabled={busy}
               >
-                <RefreshCw aria-hidden="true" />
+                {regenerateState.isLoading ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
                 ساخت نسخه تازه
               </Button>
             </div>

@@ -147,6 +147,12 @@ Retry once the service is available.
   `role=agent` and `visibility=internal`, emit an internal `message.created`
   event, and are never returned by public message history or sent to AI.
   Admins have read-only access to this endpoint group.
+- For a passenger's own `waiting_agent` or `in_progress` case, POST
+  `/cases/{case_id}/chat/messages` with `content` and a UUID `client_message_id`.
+  Returns the public passenger message (200), including on identical replay.
+  Only new messages increment revision and emit `message.created`. No AI call.
+  Other states return 409 `SUPPORT_CHAT_UNAVAILABLE`, conflicting keys return
+  409 `CLIENT_MESSAGE_ID_CONFLICT`, and non-owned cases return 404.
 - After creation, POST `/cases/{case_id}/chat/stream` with
   `{"initial_message_id":"<persisted passenger message UUID>"}`. Find this row by
   matching the creation key to the public history's `client_message_id`. The

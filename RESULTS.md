@@ -1,5 +1,66 @@
 # Test results
 
+## AI follow-up and summary verification, 2027-01-01
+
+- Offline regression run on Windows with Python 3.13.5, PostgreSQL 19.0,
+  private test schemas and `LLM_MODE=mock`. From the repository root,
+  `python -m pytest -q tests backend/tests -p no:cacheprovider --tb=short`
+  passed 592 tests in 60.22 s. Ruff passed on the AI and chat changes.
+  The separate four-chat benchmark below includes server-side timings.
+- Live AvalAI diagnostics with synthetic reports reproduced non-JSON output
+  and a JSON object followed by extra commentary. Summary requests now specify
+  JSON output and disable thinking for the configured AvalAI DeepSeek v4 family.
+  Invalid data still fails validation. The original failed response was not retained.
+- Live API test with a leather bag report and a black color plus fabric strap
+  follow-up produced 7 and 12 text deltas, respectively. Both streams ended
+  with `message_end` and all four messages persisted as completed. The assistant
+  asked about size and then the closure. Agent handoff and summary creation
+  succeeded. Passenger summary access returned 403.
+- Page 8 live check using the synthetic earbud case and a long conversation.
+  The first draft returned 201. The passenger corrected black to navy and
+  the previous draft became stale. Regeneration returned 201 with navy and
+  the short fabric strap. Rebuilding the model input from that history
+  gave 179 estimated tokens including the system message. Live output varies
+  and still requires agent review.
+
+## Support summaries, 2027-01-01 (A13, A14)
+
+Windows, Python 3.13.5, Node 22.18.0, PostgreSQL 19.0 on loopback port
+55433, Alembic head `f3b8c1d6e2a4`. Windows excluded 5341–5440.
+The development database already had the seed accounts and migration head.
+Tests used a separate database named `rahyab_summary_test` and private schemas.
+
+| Check | Observed result |
+| --- | --- |
+| `python -m pytest backend/tests tests -q --tb=short --basetemp=.venv/pytest-summary-02` | 585 passed in 53.22 s, including initial message, SSE, provider transport, PostgreSQL races and summary review |
+| Frontend Vitest | 137 passed across 15 files in 7.94 s |
+| Ruff and ESLint on changed source and tests | Passed |
+| `npm run build` | Passed, Vite warned about an 811.10 kB JS chunk |
+| Edge, separate agent and passenger sessions | Login, assigned case, summary POST 201, passenger follow-up 200, agent saw new message and قدیمی, no summary panel for passenger |
+
+The initial sandbox run hit Windows temporary-directory permissions (441
+passed, 142 setup errors). The final run used a fresh project-local base
+directory. The build needed permission for esbuild to spawn.
+
+Before the fix, passenger follow-ups after claim went to the AI stream and
+returned 409 AI_UNAVAILABLE. The support conversation now uses a public
+message POST without an AI attempt. PostgreSQL tests exercise ownership,
+idempotency, conflict handling, stale detection, concurrent isolated cases,
+private notes and driver data, timeout/retry and correction during generation.
+The existing version and source checks discard late output.
+
+The page 8 regression captures the final provider messages and independently
+counts each request. Rebuilding the synthetic RY-902649 snapshots gave
+189 and 209 chat tokens before and after correction (including overhead),
+then 167 and 179 total input tokens respectively after selection with the
+system prompt. The corrected input retained the short fabric strap and navy.
+Edge showed navy first and black only in explicitly historical text. The
+additional passenger message left the draft stale for manual regeneration.
+
+Local mode was mock. No LLM_BASE_URL, LLM_API_KEY or LLM_MODEL was configured.
+HTTP transport tests cover provider errors offline. Live model output quality
+and latency remain unverified.
+
 This file is the delivery report required by the project brief. Fill it only with tests that were actually run. Do not mark planned or unexecuted scenarios as passed.
 
 ## Passenger chat regression run, 2027-01-01
@@ -62,12 +123,24 @@ available to identify the original deployment's specific failure.
 
 ## Four-chat concurrency metrics
 
+2027-01-01, offline mock, PostgreSQL 19, four independent passenger reports.
+From the repository root, set `TEST_DATABASE_URL` to an isolated PostgreSQL database
+and run `python -m pytest -q backend/tests/test_chat_postgres.py -k four_chats -p no:cacheprovider --tb=short --log-cli-level=INFO`.
+Each row below is one reply in log order. Times are measured by the backend from
+stream start. Estimates include the system message, role labels, message overhead
+and request priming. Output is counted after joining the four text deltas.
+
+All four streams ended with `message_end`. After the first delta in each stream,
+the agent read a fifth case, saved a note and read it back exactly once at 1,105 ms.
+All four streams were still running. Each case had only its own report and answer.
+
+
 | Chat | First-delta latency | Total response time | Model requests | Input token estimate | Output token estimate |
 |---|---:|---:|---:|---:|---:|
-| Chat 1 | TODO | TODO | TODO | TODO | TODO |
-| Chat 2 | TODO | TODO | TODO | TODO | TODO |
-| Chat 3 | TODO | TODO | TODO | TODO | TODO |
-| Chat 4 | TODO | TODO | TODO | TODO | TODO |
+| Chat 1 | 1010 ms | 4059 ms | 1 | 294 | 8 |
+| Chat 2 | 1006 ms | 4041 ms | 1 | 294 | 8 |
+| Chat 3 | 1003 ms | 4038 ms | 1 | 294 | 8 |
+| Chat 4 | 1003 ms | 4039 ms | 1 | 294 | 8 |
 
 ## Concurrency, reliability, and recovery follow-up (2026-12-31)
 

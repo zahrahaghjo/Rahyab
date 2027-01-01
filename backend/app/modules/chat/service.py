@@ -271,6 +271,21 @@ async def list_internal_notes(
     )
 
 
+async def post_passenger_followup(
+    session: AsyncSession, case_id: UUID, passenger_id: UUID, data: ChatStreamRequest
+) -> PublicMessage:
+    case = await owned_case(session, case_id, passenger_id)
+    if case.status not in ("waiting_agent", "in_progress"):
+        raise AppException(409, "SUPPORT_CHAT_UNAVAILABLE", "Case is not with support")
+    message, created = await save_passenger_message(session, case, data)
+    if created:
+        case.revision += 1
+        case.updated_at = func.now()
+    result = PublicMessage.model_validate(message)
+    await session.commit()
+    return result
+
+
 async def save_passenger_message(
     session: AsyncSession,
     case: Case,

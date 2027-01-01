@@ -16,7 +16,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 def metrics(monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger=response.__name__)
+    caplog.set_level(logging.INFO, logger=response.logger.name)
     monkeypatch.setattr(response, "current", AsyncMock(return_value=True))
 
     async def finish(run, status, content):
@@ -28,7 +28,7 @@ def metrics(monkeypatch, caplog):
         return [
             dict(field.split("=", 1) for field in record.getMessage().split())
             for record in caplog.records
-            if record.name == response.__name__ and record.getMessage().startswith("chat=")
+            if record.name == response.logger.name and record.getMessage().startswith("chat=")
         ]
 
     return counts
@@ -102,3 +102,27 @@ async def test_overlapping_streams_log_separate_counts(metrics, monkeypatch):
     assert sorted((entry["chat"], entry["requests"]) for entry in metrics()) == sorted(
         [(str(single.run.reply.id), "1"), (str(retried.run.reply.id), "2")]
     )
+
+
+async def test_metrics_match_model_input_and_joined_deltas(metrics, monkeypatch):
+    from app.ai.mock_provider import MockProvider
+    from app.ai.tokens import conversation_tokens, count_tokens
+
+    monkeypatch.setenv("LLM_MODE", "mock")
+    captured = []
+
+    async def collect(self, messages):
+        captured.extend(messages)
+        yield "نشا"
+        yield "نه؟"
+
+    monkeypatch.setattr(MockProvider, "stream", collect)
+    response_stream = new_stream()
+    response_stream.run.history.extend([("agent", "پیگیری"), ("passenger", "کیف چرمی")])
+    assert b"message_end" in await consume(response_stream)
+    assert captured[0].role == "system"
+    assert captured[2].content == "[پشتیبان] پیگیری"
+    (entry,) = metrics()
+    assert int(entry["input_tokens_est"]) == conversation_tokens(captured)
+    assert int(entry["output_tokens_est"]) == count_tokens("نشانه؟")
+    assert int(entry["requests"]) == 1

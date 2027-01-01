@@ -1,21 +1,19 @@
 import asyncio
 import logging
-import re
 from contextlib import aclosing, suppress
 from time import monotonic
 
 import anyio
 from fastapi.responses import StreamingResponse
 
+from app.ai.tokens import count_tokens
+
 from . import provider
 from .attempts import MAX_SECONDS, Run, current, finish
 from .streaming import message_event, stream_error, text_delta
 
-logger = logging.getLogger(__name__)
-
-
-def estimate(text):
-    return sum((len(t) + 3) // 4 for t in re.findall(r"\w+|[^\w\s]", text))
+# Route latency and usage through the server's configured INFO handler.
+logger = logging.getLogger(f"uvicorn.error.{__name__}")
 
 
 async def chunks(run, on_attempt):
@@ -78,11 +76,13 @@ class ChatResponse(StreamingResponse):
         first = None
         parts = []
         requests = 0
+        input_tokens = 0
 
-        def record_attempt(number: int) -> None:
-            # RetryPolicy numbers attempts from one, before the first delta.
-            nonlocal requests
+        def record_attempt(number: int, tokens: int = 0) -> None:
+            # Safe pre-transmission retries reuse the same immutable payload.
+            nonlocal requests, input_tokens
             requests = number
+            input_tokens = tokens
 
         try:
             yield message_event("message_start", reply.id)
@@ -126,6 +126,6 @@ class ChatResponse(StreamingResponse):
                 first,
                 round((monotonic() - started) * 1000),
                 requests,
-                3 + sum(4 + estimate(text) for _, text in run.history),
-                estimate("".join(parts)),
+                input_tokens,
+                count_tokens("".join(parts)),
             )

@@ -210,6 +210,7 @@ async def test_only_public_completed_turns_reach_provider():
         json.dumps(REPLY),
         "{}",
         REPLY + REPLY,
+        REPLY + "\ncommentary\n" + REPLY,
         "explanation " + REPLY,
         "```json\n" + REPLY + "\n```",
         '{"item_specifications":"secret",' + REPLY[1:],

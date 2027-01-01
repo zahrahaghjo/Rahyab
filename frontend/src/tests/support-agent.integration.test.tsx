@@ -271,6 +271,8 @@ function createSupportServer(initialUser: AuthUser = agent) {
     notes,
     foundItems,
     summaries,
+    beforeSummary: undefined as
+      (() => Promise<Response | undefined>) | undefined,
     setFailNextReply(value: boolean) {
       failNextReply = value;
     },
@@ -581,6 +583,8 @@ function createSupportServer(initialUser: AuthUser = agent) {
           return jsonResponse(summary);
         }
         if (action === 'summary' && method === 'POST') {
+          const failure = await server.beforeSummary?.();
+          if (failure) return failure;
           const previous = summaries[caseId];
           if (previous && !body.regenerate) {
             return jsonResponse(
@@ -1154,6 +1158,38 @@ describe('support agent panel integration', () => {
           item.body.reason === 'Shift handoff',
       ),
     ).toBe(true);
+  });
+
+  it('keeps replies usable during generation and retries a timeout', async () => {
+    const { server } = renderApp('/agent/cases/agent-case-104', {
+      user: agent,
+    });
+    let release!: (response: Response) => void;
+    server.beforeSummary = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    const create = await screen.findByRole('button', { name: 'ساخت خلاصه' });
+    fireEvent.click(create);
+    await waitFor(() => expect(release).toBeDefined());
+    expect((create as HTMLButtonElement).disabled).toBe(true);
+    const reply = document.querySelector<HTMLTextAreaElement>('#agent-reply')!;
+    expect(reply.disabled).toBe(false);
+    fireEvent.change(reply, { target: { value: 'پیگیری می‌کنم' } });
+    release(
+      jsonResponse({ error: { code: 'AI_TIMEOUT', message: 'timeout' } }, 503),
+    );
+    expect(await screen.findByText('تولید خلاصه زمان زیادی برد.')).toBeTruthy();
+    server.beforeSummary = undefined;
+    fireEvent.click(await screen.findByRole('button', { name: 'ساخت خلاصه' }));
+    await screen.findByText('خلاصه پیش‌نویس ساخته شد.');
+    expect(reply.value).toBe('پیگیری می‌کنم');
+    const summary = server.summaries['agent-case-104']!;
+    summary.status = 'approved';
+    summary.is_stale = true;
+    await screen.findByText('قدیمی', {}, { timeout: 3500 });
+    fireEvent.click(screen.getByRole('button', { name: 'ساخت نسخه تازه' }));
+    await screen.findByText('نسخه تازه خلاصه ساخته شد.');
   });
 
   it('creates, edits, and approves a support summary while preserving a conflict draft', async () => {
