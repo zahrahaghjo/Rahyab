@@ -2,6 +2,49 @@
 
 This file is the delivery report required by the project brief. Fill it only with tests that were actually run. Do not mark planned or unexecuted scenarios as passed.
 
+## Passenger chat regression run, 2027-01-01
+
+Windows, Python 3.13.5, Node 22.22.2, PostgreSQL 19.0, mock model.
+Compose pulled PostgreSQL 16 but Windows denied port 5432. Tests and browser
+checks used a separate local PostgreSQL cluster on 55433. The integration
+fixtures used private schemas. The browser used Alembic head and seed data
+on this isolated cluster with Vite on 15173 and Uvicorn on 18000.
+
+### Diagnosis
+
+Before changes, Edge showed one saved passenger message after HTTP 201 and
+no chat POST. Reusing the creation key on the normal stream returned HTTP
+409 MESSAGE_ALREADY_SAVED. A manual turn completed in mock mode. Separately,
+an HTTPX synthetic upstream stream with text, stop, usage without choices
+and [DONE] raised AIInvalidResponseError. The same response without the
+usage frame succeeded. ChatResponse converted exceptions to failed rows,
+which ChatThread displayed as incomplete. No live model configuration was
+available to identify the original deployment's specific failure.
+
+### Checks
+
+- Repository root with LLM_MODE=mock and TEST_DATABASE_URL pointing at the
+  isolated cluster, `python -m pytest -q tests backend/tests --tb=short`
+  passed 581 tests in 48.90 seconds. The run included Postgres chat, takeover,
+  retry, privacy, isolation, rollback and summary tests. Earlier sandbox runs
+  could not create pytest temporary fixtures. The full run used normal temp access.
+- In frontend, `npm test` passed 136 tests across 15 files. `npm run build`
+  passed with a bundle size warning. `npm run lint` found zero errors and two
+  Fast Refresh warnings in the unchanged AppRoutes.tsx.
+- `ruff check backend/app/modules/chat backend/app/ai/mock_provider.py backend/app/ai/openai_provider.py backend/tests/test_chat_postgres.py tests/backend/ai/test_openai_provider.py` passed.
+- Headless Edge via Playwright against the running app exercised passenger login,
+  trip selection and case creation. The thread showed one «کیف چرمی», then
+  «وسیلهٔ شما چه رنگی بود؟» in four parts. After «مشکی بود» the assistant
+  asked about distinguishing marks. Reload preserved all four messages and
+  the stream POST count remained two. An unauthenticated 401 appeared before
+  login. Authenticated chat requests returned HTTP 200 text/event-stream.
+- A test-only mock interrupted after part two. Edge showed retry. PostgreSQL
+  retained one question, one empty failed attempt and one completed retry.
+  Stop in a separate case left an empty cancelled attempt after reload.
+- Four concurrent authenticated HTTP streams each emitted message_start,
+  four text_delta events at approximately 1.02, 2.03–2.04, 3.04 and 4.05–4.06
+  seconds, and message_end at 4.06 seconds. No external model calls were made.
+
 ## Environment and commands
 
 - Python version: 3.12.0
