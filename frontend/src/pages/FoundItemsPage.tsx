@@ -308,10 +308,10 @@ export function FoundItemsPage() {
         />
       ) : (
         <>
-          <div className="overflow-x-auto md:overflow-hidden md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
+          <div className="overflow-x-auto md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
             <table
               aria-label="گزارش‌های رانندگان"
-              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:space-y-0"
+              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:min-w-[1080px] md:space-y-0"
             >
               <thead className="hidden md:table-header-group">
                 <tr className="bg-page/70">
@@ -329,7 +329,7 @@ export function FoundItemsPage() {
                     <th
                       key={label}
                       scope="col"
-                      className="whitespace-nowrap border-b border-line px-4 py-3 text-right text-xs font-semibold text-muted"
+                      className="whitespace-nowrap border-b border-line px-3 py-3 text-right text-xs font-semibold text-muted"
                     >
                       {label}
                     </th>

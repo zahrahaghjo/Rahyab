@@ -32,7 +32,10 @@ interface FormValues {
 type FormErrors = Partial<Record<keyof FormValues, string>>;
 
 const fieldClass =
-  'mt-1.5 min-h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink outline-none transition-colors placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60';
+  'mt-1.5 min-h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink outline-none transition-colors placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/10 aria-invalid:border-red-400 aria-invalid:focus:border-red-500 disabled:cursor-not-allowed disabled:opacity-60';
+
+const requiredLabelClass =
+  "after:mr-0.5 after:text-red-600 after:content-['*']";
 
 const itemTypeOptions: SelectFieldOption[] = Object.entries(
   agentItemTypeLabels,
@@ -160,7 +163,8 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
     <Card className="p-5 sm:p-6">
       <h2 className="mb-1 text-lg font-bold">ثبت گزارش شیء پیداشده</h2>
       <p className="mb-5 text-xs leading-5 text-muted">
-        همه فیلدها، از جمله وسیله نقلیه، الزامی هستند.
+        همه فیلدها، از جمله وسیله نقلیه، الزامی هستند؛ فیلدهای دارای{' '}
+        <span className="text-red-600">*</span> را کامل کنید.
       </p>
       <form
         onSubmit={handleCreate}
@@ -170,7 +174,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
         className="grid gap-x-4 gap-y-3.5 md:grid-cols-2"
       >
         <div className="text-sm font-medium text-ink">
-          <span id="report-vehicle-label">وسیله نقلیه</span>
+          <span id="report-vehicle-label" className={requiredLabelClass}>
+            وسیله نقلیه
+          </span>
           <SelectField
             className="mt-1.5"
             ariaLabel="وسیله نقلیه"
@@ -215,7 +221,7 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('vehicleId')}
         </div>
         <label className="text-sm font-medium text-ink">
-          نوع وسیله
+          <span className={requiredLabelClass}>نوع وسیله</span>
           <SelectField
             className="mt-1.5"
             ariaLabel="نوع وسیله"
@@ -227,7 +233,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('itemType')}
         </label>
         <label className="text-sm font-medium text-ink md:col-span-2">
-          شرح وسیله و نشانه‌های قابل‌تشخیص
+          <span className={requiredLabelClass}>
+            شرح وسیله و نشانه‌های قابل‌تشخیص
+          </span>
           <textarea
             rows={3}
             required
@@ -245,7 +253,7 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('description')}
         </label>
         <label className="text-sm font-medium text-ink">
-          محل پیدا شدن
+          <span className={requiredLabelClass}>محل پیدا شدن</span>
           <input
             value={values.location}
             required
@@ -262,7 +270,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('location')}
         </label>
         <div className="text-sm font-medium text-ink">
-          <span id="report-foundAt-label">زمان پیدا شدن</span>
+          <span id="report-foundAt-label" className={requiredLabelClass}>
+            زمان پیدا شدن
+          </span>
           <JalaliDateTimePicker
             className="mt-1.5"
             value={values.foundAt ? new Date(values.foundAt) : null}
@@ -278,7 +288,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('foundAt')}
         </div>
         <label className="text-sm font-medium text-ink md:col-span-2">
-          نشانه خصوصی (فقط پشتیبانی)
+          <span className={requiredLabelClass}>
+            نشانه خصوصی (فقط پشتیبانی)
+          </span>
           <input
             value={values.privateMarker}
             required

@@ -44,6 +44,9 @@ interface ReportEditValues {
 
 type ReportEditErrors = Partial<Record<keyof ReportEditValues, string>>;
 
+const requiredLabelClass =
+  "after:mr-0.5 after:text-red-600 after:content-['*']";
+
 const reportItemTypeOptions: SelectFieldOption[] = Object.entries(
   agentItemTypeLabels,
 ).map(([value, label]) => ({
@@ -217,7 +220,7 @@ export function ReportRow({
   return (
     <tbody className="block overflow-hidden rounded-2xl border border-line/80 bg-surface shadow-card md:table-row-group md:overflow-visible md:rounded-none md:border-0 md:bg-transparent md:shadow-none">
       <tr className="block md:table-row md:transition-colors md:hover:bg-page/30">
-        <td className="block px-4 pb-1.5 pt-4 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 pb-1.5 pt-4 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span
             className="whitespace-nowrap font-mono text-sm font-semibold text-brand md:text-[13px]"
             dir="ltr"
@@ -225,10 +228,10 @@ export function ReportRow({
             {report.tracking_code}
           </span>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">خودرو: </span>
           {vehicle ? (
-            <span className="inline-flex flex-wrap items-center gap-x-1 text-ink md:text-[13px]">
+            <span className="inline-flex flex-wrap items-center gap-x-1 text-ink md:whitespace-nowrap md:text-[13px]">
               <span>{vehicle.model}</span>
               <span aria-hidden="true">·</span>
               <bdi dir="ltr">{vehicle.plate_number}</bdi>
@@ -243,31 +246,31 @@ export function ReportRow({
             <span className="text-xs text-muted">خودرو یافت نشد</span>
           )}
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:w-[26%] md:min-w-[12rem] md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:w-[24%] md:min-w-[11rem] md:max-w-[22rem] md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">شرح: </span>
           <p className="text-sm leading-6 text-ink md:text-[13px] md:leading-6">
             {report.description}
           </p>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">نوع وسیله: </span>
           <span className="inline-flex whitespace-nowrap rounded-lg bg-page px-2.5 py-1 text-xs font-medium text-ink">
             {agentItemTypeLabels[report.item_type] ?? report.item_type}
           </span>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">وضعیت گزارش:</span>
           <Badge tone={report.status === 'active' ? 'success' : 'neutral'}>
             {report.status === 'active' ? 'فعال' : 'ادغام‌شده'}
           </Badge>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">وضعیت شیء: </span>
           <Badge tone={foundItemStatusTones[report.item_status]}>
             {foundItemStatusLabels[report.item_status]}
           </Badge>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">محل پیدا شدن: </span>
           <span className="inline-flex items-center gap-1.5 text-ink md:text-[13px]">
             <MapPin
@@ -278,7 +281,7 @@ export function ReportRow({
             <span>{report.location}</span>
           </span>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">زمان پیدا شدن: </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink md:text-[13px]">
             <Clock3
@@ -289,7 +292,7 @@ export function ReportRow({
             <span>{formatDateTime(report.found_at)}</span>
           </span>
         </td>
-        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 align-top md:table-cell md:border-b md:border-t-0 md:border-line/70 md:px-4 md:py-4 md:text-right">
+        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 align-top md:table-cell md:w-0 md:whitespace-nowrap md:border-b md:border-t-0 md:border-line/70 md:px-3 md:py-4 md:text-right">
           <div className="flex items-center gap-1.5">
             <div className="group relative">
               <button
@@ -386,7 +389,8 @@ export function ReportRow({
               </bdi>
             </h2>
             <p className="mb-5 text-xs leading-5 text-muted">
-              فقط فیلدهای تغییرکرده ذخیره می‌شوند.
+              فقط فیلدهای تغییرکرده ذخیره می‌شوند. فیلدهای دارای{' '}
+              <span className="text-red-600">*</span> الزامی هستند.
             </p>
             <form
               className="grid gap-x-4 gap-y-3.5 md:grid-cols-2"
@@ -397,7 +401,7 @@ export function ReportRow({
               }}
             >
               <label className="text-sm font-medium text-ink md:col-span-2">
-                شرح گزارش
+                <span className={requiredLabelClass}>شرح گزارش</span>
                 <textarea
                   autoFocus
                   aria-label={`شرح گزارش ${report.tracking_code}`}
@@ -413,12 +417,12 @@ export function ReportRow({
                   onChange={(event) =>
                     updateField('description', event.target.value)
                   }
-                  className="mt-1.5 min-h-12 w-full resize-y rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm leading-6 text-ink outline-none transition-colors focus:border-brand focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-1.5 min-h-12 w-full resize-y rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm leading-6 text-ink outline-none transition-colors focus:border-brand focus:ring-4 focus:ring-brand/10 aria-invalid:border-red-400 aria-invalid:focus:border-red-500 disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 {fieldError('description')}
               </label>
               <label className="text-sm font-medium text-ink">
-                نوع وسیله
+                <span className={requiredLabelClass}>نوع وسیله</span>
                 <SelectField
                   className="mt-1.5"
                   ariaLabel={`نوع وسیله گزارش ${report.tracking_code}`}
@@ -432,7 +436,7 @@ export function ReportRow({
                 {fieldError('itemType')}
               </label>
               <label className="text-sm font-medium text-ink">
-                وسیله نقلیه
+                <span className={requiredLabelClass}>وسیله نقلیه</span>
                 <SelectField
                   className="mt-1.5"
                   ariaLabel={`وسیله نقلیه گزارش ${report.tracking_code}`}
@@ -468,7 +472,7 @@ export function ReportRow({
                 {fieldError('vehicleId')}
               </label>
               <label className="text-sm font-medium text-ink">
-                محل پیدا شدن
+                <span className={requiredLabelClass}>محل پیدا شدن</span>
                 <input
                   aria-label={`محل گزارش ${report.tracking_code}`}
                   aria-invalid={Boolean(validationErrors.location)}
@@ -482,12 +486,15 @@ export function ReportRow({
                   onChange={(event) =>
                     updateField('location', event.target.value)
                   }
-                  className="mt-1.5 min-h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink outline-none transition-colors focus:border-brand focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-1.5 min-h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink outline-none transition-colors focus:border-brand focus:ring-4 focus:ring-brand/10 aria-invalid:border-red-400 aria-invalid:focus:border-red-500 disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 {fieldError('location')}
               </label>
               <div className="text-sm font-medium text-ink">
-                <span id={`report-${report.id}-edit-foundAt-label`}>
+                <span
+                  id={`report-${report.id}-edit-foundAt-label`}
+                  className={requiredLabelClass}
+                >
                   زمان پیدا شدن
                 </span>
                 <JalaliDateTimePicker
