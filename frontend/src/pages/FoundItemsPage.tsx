@@ -175,6 +175,9 @@ export function FoundItemsPage() {
             <SelectField
               className="mt-1.5"
               ariaLabel="فیلتر بر اساس وسیله نقلیه"
+              searchable
+              searchPlaceholder="شماره پلاک را وارد کنید…"
+              searchAriaLabel="جست‌وجوی فیلتر خودرو با شماره پلاک"
               disabled={vehiclesLoading || vehiclesError}
               value={vehicleIdFilter}
               options={[

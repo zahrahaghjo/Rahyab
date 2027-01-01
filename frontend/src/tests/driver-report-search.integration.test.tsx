@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -235,10 +241,22 @@ describe('Driver report search and filters', () => {
     renderPage(server);
     await waitForInitialList();
 
-    fireEvent.change(
-      screen.getByRole('combobox', { name: 'فیلتر بر اساس وسیله نقلیه' }),
-      { target: { value: vehicleA } },
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'وسیله نقلیه همه خودروها',
+      }),
     );
+    fireEvent.change(
+      screen.getByRole('searchbox', {
+        name: 'جست‌وجوی فیلتر خودرو با شماره پلاک',
+      }),
+      { target: { value: 'TEST-A' } },
+    );
+    const vehicleOption = await within(
+      screen.getByRole('listbox', { name: 'فیلتر بر اساس وسیله نقلیه' }),
+    ).findByRole('option', { name: /سمند.*TEST-A/ });
+    fireEvent.click(vehicleOption);
+
     await waitFor(() =>
       expect(lastReportsUrl(server)?.searchParams.get('vehicle_id')).toBe(
         vehicleA,
