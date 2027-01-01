@@ -12,7 +12,7 @@ from app.models.chat_attempt import ChatAttempt
 from app.models.message import Message
 from app.modules.events.service import record_event
 
-from .schemas import ChatStreamRequest, MessageReference, PublicMessage
+from .schemas import ChatStreamRequest, InitialMessageRequest, MessageReference, PublicMessage
 from .service import owned_case, save_passenger_message
 
 MAX_SECONDS = 90
@@ -35,7 +35,7 @@ async def prepare(
     session: AsyncSession,
     case_id: UUID,
     passenger: UUID,
-    request: ChatStreamRequest | MessageReference,
+    request: ChatStreamRequest | InitialMessageRequest | MessageReference,
 ) -> Run:
     # Auth's user lookup has already started this request's transaction.
     # Release its connection and case lock before streaming, including replays.
@@ -52,13 +52,29 @@ async def _prepare(
     session: AsyncSession,
     case_id: UUID,
     passenger: UUID,
-    request: ChatStreamRequest | MessageReference,
+    request: ChatStreamRequest | InitialMessageRequest | MessageReference,
 ) -> Run:
     case = await owned_case(session, case_id, passenger)
     version = case.assignment_version
     created = False
     retry = isinstance(request, MessageReference)
-    if retry:
+    initial = isinstance(request, InitialMessageRequest)
+    if initial:
+        source = await session.scalar(
+            select(Message).where(
+                Message.id == request.initial_message_id,
+                Message.case_id == case.id,
+                Message.sender_id == passenger,
+                Message.role == "passenger",
+                Message.visibility == "public",
+                Message.client_message_id == case.client_message_id,
+                Message.client_message_id.is_not(None),
+            )
+        )
+        if source is None:
+            raise AppException(404, "QUESTION_UNAVAILABLE", "Initial message unavailable")
+        question_id = source.id
+    elif retry:
         source = await session.scalar(
             select(Message).where(
                 Message.id == request.message_id,
@@ -87,10 +103,21 @@ async def _prepare(
         if existing is not None:
             expire(existing)
             return Run(existing, passenger, version)
-        if not retry:
+        if initial:
+            later = await session.scalar(
+                select(Message.id).where(
+                    Message.case_id == case.id,
+                    Message.visibility == "public",
+                    Message.id != source.id,
+                ).limit(1)
+            )
+            if later:
+                raise AppException(409, "QUESTION_UNAVAILABLE", "Conversation already continued")
+        elif not retry:
             raise AppException(409, "MESSAGE_ALREADY_SAVED", "Message already saved")
-        expire(source)
-        if source.stream_status not in ("cancelled", "failed"):
+        else:
+            expire(source)
+        if retry and source.stream_status not in ("cancelled", "failed"):
             raise AppException(409, "NOT_RETRYABLE", "Only interrupted responses can be retried")
 
     if not ai_owned(case):

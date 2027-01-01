@@ -366,3 +366,10 @@ async def test_invalid_database_or_unicode_text_never_reaches_chat(text, stream)
                 await anext(provider.stream(MESSAGES))
             else:
                 await provider.complete(MESSAGES)
+
+
+async def test_usage_without_choices_after_stop():
+    body = Body(delta("رنگ؟"), STOP, event({"usage": {"total_tokens": 9}}), DONE)
+    async with endpoint(httpx.Response(200, stream=body), stream=True) as provider:
+        assert [part async for part in provider.stream(MESSAGES)] == ["رنگ؟"]
+    assert body.closed

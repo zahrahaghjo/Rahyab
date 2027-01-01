@@ -86,6 +86,14 @@ Available URLs:
 - API health: http://localhost:8000/api/v1/health
 - FastAPI Swagger UI: http://localhost:8000/docs
 
+## Passenger chat
+
+After `POST /cases`, the creation screen passes the creation key to the case view.
+The view matches it to the saved passenger row in history and sends that row's
+`initial_message_id` to `POST /cases/{case_id}/chat/stream`. Later turns use
+`content` and a new `client_message_id`. See [the chat contract](docs/API_CONTRACT.md)
+for replay and retry behavior.
+
 ## Backend development checks
 
 Install backend development tools from the repository root:

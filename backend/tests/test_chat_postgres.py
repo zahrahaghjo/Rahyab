@@ -249,3 +249,55 @@ async def test_claim_while_provider_waits_for_first_chunk(
         assert question.content == body["content"]
         assert str(reply.id) == start["message_id"]
         assert reply.stream_status == "cancelled" and reply.content == ""
+
+
+@pytest.mark.asyncio
+async def test_initial_stream_uses_saved_question_once(client, accounts_and_trips, monkeypatch):
+    from app.ai.mock_provider import MockProvider
+
+    monkeypatch.setenv("LLM_MODE", "mock")
+    calls = []
+
+    async def stream(self, messages):
+        calls.append([(m.role, m.content) for m in messages[1:]])
+        await asyncio.sleep(0.05)
+        yield "چه "
+        yield "رنگی؟"
+
+    monkeypatch.setattr(MockProvider, "stream", stream)
+
+    async def login(name):
+        response = await client.post(
+            "/api/v1/auth/login", json={"username": name, "password": name + "-password"}
+        )
+        assert response.status_code == 200
+
+    await login("passenger-a")
+    body = {
+        "trip_id": str(accounts_and_trips["passenger_a_shared_trip_id"]),
+        "item_type": "bag",
+        "description": "کیف چرمی",
+        "client_message_id": str(uuid4()),
+    }
+    created = await client.post("/api/v1/cases", json=body)
+    assert created.status_code == 201
+    root = "/api/v1/cases/" + created.json()["id"]
+    question, = (await client.get(root + "/messages")).json()["items"]
+    assert question["client_message_id"] == body["client_message_id"]
+    initial = {"initial_message_id": question["id"]}
+    url = root + "/chat/stream"
+    await login("passenger-b")
+    assert (await client.post(url, json=initial)).status_code == 404
+    assert (await client.get(root + "/messages")).status_code == 404
+    await login("passenger-a")
+    pair = await asyncio.gather(*(client.post(url, json=initial) for _ in range(2)))
+    assert any("event: message_end" in r.text for r in pair)
+    replay = await client.post(url, json=initial)
+    assert "چه رنگی؟" in replay.text and "event: message_end" in replay.text
+    assert calls == [[("user", "کیف چرمی")]]
+    again = {"client_message_id": str(uuid4()), "content": body["description"]}
+    for _ in range(2):
+        assert "event: message_end" in (await client.post(url, json=again)).text
+    assert len(calls) == 2
+    assert calls[1] == [("user", "کیف چرمی"), ("assistant", "چه رنگی؟"), ("user", "کیف چرمی")]
+    assert (await client.get(root + "/messages")).json()["total"] == 4

@@ -7,11 +7,11 @@ import {
   Send,
   UserRound,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
-import { chatApi } from '../../api/chat';
+import { chatApi, type Send as StreamRequest } from '../../api/chat';
 import { Button } from '../../components/common/Button';
 import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
@@ -23,6 +23,7 @@ import type { CaseMessage } from './types';
 
 interface ChatThreadProps {
   caseId: string;
+  initialClientId?: string;
 }
 
 const senderLabels = {
@@ -32,7 +33,7 @@ const senderLabels = {
   system: 'سامانه',
 };
 
-export function ChatThread({ caseId }: ChatThreadProps) {
+export function ChatThread({ caseId, initialClientId }: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
   const api = useMemo(() => chatApi(caseId), [caseId]);
   const [messages, setMessages] = useState<CaseMessage[]>([]);
@@ -43,6 +44,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
+  const initialStarted = useRef(false);
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -117,11 +119,7 @@ export function ChatThread({ caseId }: ChatThreadProps) {
     if (!content || sending || controller.current) return;
 
     const clientMessageId = crypto.randomUUID();
-    const abortController = new AbortController();
-    controller.current = abortController;
     setDraft('');
-    setSendError('');
-    setSending(true);
     setMessages((current) =>
       mergeMessages(current, [
         {
@@ -136,63 +134,76 @@ export function ChatThread({ caseId }: ChatThreadProps) {
       ]),
     );
 
-    try {
-      await api.stream(
-        { content, client_message_id: clientMessageId },
-        abortController.signal,
-        upsertAssistant,
-      );
-    } catch (error) {
-      setSendError(
-        abortController.signal.aborted
-          ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
-      );
-    } finally {
-      if (controller.current === abortController) controller.current = null;
-      setSending(false);
-      setRefreshToken((value) => value + 1);
-    }
+    await streamReply({ content, client_message_id: clientMessageId });
   }
 
-  async function handleRetry(message: CaseMessage) {
+  const streamReply = useCallback(
+    async (body: StreamRequest) => {
+      if (controller.current) return;
+      setRetryingId('message_id' in body ? body.message_id : null);
+      const abortController = new AbortController();
+      controller.current = abortController;
+      setSendError('');
+      setSending(true);
+      try {
+        const id = await api.stream(
+          body,
+          abortController.signal,
+          upsertAssistant,
+        );
+        setMessages((current) =>
+          current.map((item) => {
+            if (item.id === id) return { ...item, stream_status: 'completed' };
+            if ('message_id' in body && item.id === body.message_id)
+              return { ...item, can_retry: false };
+            return item;
+          }),
+        );
+      } catch (error) {
+        setSendError(
+          abortController.signal.aborted
+            ? 'پاسخ را متوقف کردید.'
+            : (error as Error).message,
+        );
+      } finally {
+        if (controller.current === abortController) controller.current = null;
+        setRetryingId(null);
+        setSending(false);
+        setRefreshToken((value) => value + 1);
+      }
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    // Only creation navigation carries the key. Wait for persisted history
+    // so StrictMode's initial mount cleanup cannot abort the POST.
     if (
-      message.role !== 'assistant' ||
-      message.can_retry !== true ||
-      controller.current
+      !initialClientId ||
+      loading ||
+      initialStarted.current ||
+      messages.length !== 1
     )
       return;
+    const first = messages[0];
+    if (
+      first.role !== 'passenger' ||
+      first.client_message_id !== initialClientId
+    )
+      return;
+    initialStarted.current = true;
+    void streamReply({ initial_message_id: first.id });
+  }, [initialClientId, loading, messages, streamReply]);
 
-    const abortController = new AbortController();
-    controller.current = abortController;
-    setSendError('');
-    setSending(true);
-    setRetryingId(message.id);
-
-    try {
-      await api.stream(
-        { message_id: message.id },
-        abortController.signal,
-        upsertAssistant,
-      );
-      setMessages((current) =>
-        current.map((item) =>
-          item.id === message.id ? { ...item, can_retry: false } : item,
-        ),
-      );
-    } catch (error) {
-      setSendError(
-        abortController.signal.aborted
-          ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
-      );
-    } finally {
-      if (controller.current === abortController) controller.current = null;
-      setRetryingId(null);
-      setSending(false);
-      setRefreshToken((value) => value + 1);
-    }
-  }
+  useEffect(() => {
+    if (sending || !messages.some((item) => item.stream_status === 'streaming'))
+      return;
+    const timer = window.setTimeout(
+      () => setRefreshToken((value) => value + 1),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [messages, sending]);
 
   const visibleMessages = messages.filter(
     (message) =>
@@ -334,7 +345,9 @@ export function ChatThread({ caseId }: ChatThreadProps) {
                       className="min-w-36 px-3.5"
                       disabled={sending}
                       aria-busy={isRetryingThisMessage}
-                      onClick={() => void handleRetry(message)}
+                      onClick={() =>
+                        void streamReply({ message_id: message.id })
+                      }
                     >
                       {isRetryingThisMessage ? (
                         <LoaderCircle
