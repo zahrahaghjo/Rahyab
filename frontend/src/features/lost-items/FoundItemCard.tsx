@@ -436,6 +436,9 @@ export function ReportRow({
                 <SelectField
                   className="mt-1.5"
                   ariaLabel={`وسیله نقلیه گزارش ${report.tracking_code}`}
+                  searchable
+                  searchPlaceholder="شماره پلاک را وارد کنید…"
+                  searchAriaLabel={`جست‌وجوی خودرو با شماره پلاک گزارش ${report.tracking_code}`}
                   disabled={submitting || vehiclesLoading || vehiclesError}
                   value={values.vehicleId}
                   options={[

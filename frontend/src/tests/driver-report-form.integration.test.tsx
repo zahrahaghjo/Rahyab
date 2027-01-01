@@ -182,8 +182,11 @@ async function openForm() {
 async function fillValidForm() {
   await waitFor(() =>
     expect(
-      (screen.getByRole('combobox', { name: 'وسیله نقلیه' }) as HTMLSelectElement)
-        .disabled,
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).disabled,
     ).toBe(false),
   );
   fireEvent.change(screen.getByRole('combobox', { name: 'وسیله نقلیه' }), {
@@ -204,6 +207,35 @@ async function fillValidForm() {
 }
 
 describe('Driver report registration form', () => {
+  it('searches vehicles by plate from the opened vehicle dropdown', async () => {
+    renderPage(createServer());
+    await openForm();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'انتخاب وسیله نقلیه' }),
+    );
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'جست‌وجوی خودرو با شماره پلاک' }),
+      { target: { value: '۱۲۳۴۵' } },
+    );
+
+    const vehicleOption = await within(
+      await screen.findByRole('listbox', { name: 'وسیله نقلیه' }),
+    ).findByRole('option', { name: /سمند.*ایران ۱۲۳ ـ ۴۵/ });
+    fireEvent.click(vehicleOption);
+
+    expect(
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).value,
+    ).toBe(vehicleId);
+    expect(
+      screen.queryByRole('searchbox', { name: 'جست‌وجوی خودرو با شماره پلاک' }),
+    ).toBeNull();
+  });
+
   it('creates a report with the backend schema and shows the returned tracking code', async () => {
     const server = createServer();
     renderPage(server);
@@ -250,9 +282,12 @@ describe('Driver report registration form', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'نوع وسیله' }), {
       target: { value: 'electronics' },
     });
-    fireEvent.change(screen.getByLabelText(/شرح وسیله و نشانه‌های قابل‌تشخیص/), {
-      target: { value: 'هندزفری سفید در محفظه شارژ' },
-    });
+    fireEvent.change(
+      screen.getByLabelText(/شرح وسیله و نشانه‌های قابل‌تشخیص/),
+      {
+        target: { value: 'هندزفری سفید در محفظه شارژ' },
+      },
+    );
     fireEvent.change(screen.getByLabelText('محل پیدا شدن'), {
       target: { value: 'ردیف آخر خودرو' },
     });
@@ -261,7 +296,9 @@ describe('Driver report registration form', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
-    expect(await screen.findByText('وسیله نقلیه را انتخاب کنید.')).not.toBeNull();
+    expect(
+      await screen.findByText('وسیله نقلیه را انتخاب کنید.'),
+    ).not.toBeNull();
     expect(server.postRequests).toHaveLength(0);
   });
 
@@ -322,7 +359,11 @@ describe('Driver report registration form', () => {
       (screen.getByLabelText(/نشانه خصوصی/) as HTMLInputElement).value,
     ).toBe('');
     expect(
-      (screen.getByRole('combobox', { name: 'وسیله نقلیه' }) as HTMLSelectElement).value,
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).value,
     ).toBe('');
     expect(
       (

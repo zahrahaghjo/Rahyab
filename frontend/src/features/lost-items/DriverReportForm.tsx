@@ -174,6 +174,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           <SelectField
             className="mt-1.5"
             ariaLabel="وسیله نقلیه"
+            searchable
+            searchPlaceholder="شماره پلاک را وارد کنید…"
+            searchAriaLabel="جست‌وجوی خودرو با شماره پلاک"
             value={values.vehicleId}
             options={[
               { value: '', label: 'انتخاب وسیله نقلیه' },
@@ -182,7 +185,9 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
                 label: `${vehicle.model} — ${vehicle.plate_number}`,
               })),
             ]}
-            disabled={submitting || vehiclesLoading || vehiclesError || !vehicles.length}
+            disabled={
+              submitting || vehiclesLoading || vehiclesError || !vehicles.length
+            }
             onChange={(value) => updateField('vehicleId', value)}
           />
           {vehiclesLoading && (
