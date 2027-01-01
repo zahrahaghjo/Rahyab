@@ -7,7 +7,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 
 import { getApiErrorMessage } from '../api/apiError';
 import { useEscalateCaseMutation, useGetCaseByIdQuery } from '../api/casesApi';
@@ -26,6 +26,7 @@ import { formatDateTime } from '../utils/formatDate';
 
 export function CaseDetailPage() {
   const { caseId } = useParams();
+  const { state } = useLocation();
   const {
     data: caseItem,
     isLoading,
@@ -275,7 +276,15 @@ export function CaseDetailPage() {
             </div>
           </div>
 
-          <ChatThread key={caseItem.id} caseId={caseItem.id} />
+          <ChatThread
+            key={caseItem.id}
+            caseId={caseItem.id}
+            initialMessageId={
+              caseItem.status === 'ai_handling'
+                ? state?.initialMessageId
+                : undefined
+            }
+          />
         </Card>
       </div>
     </section>

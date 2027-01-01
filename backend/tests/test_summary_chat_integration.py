@@ -13,8 +13,9 @@ from app.modules.chat import attempts
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("initial_only", [False, True])
 async def test_passenger_stream_retry_and_assigned_summary(
-    client, session_factory, accounts_and_trips, monkeypatch
+    initial_only, client, session_factory, accounts_and_trips, monkeypatch
 ):
     monkeypatch.setenv("LLM_MODE", "mock")
     monkeypatch.setattr(attempts, "SessionLocal", session_factory)
@@ -33,7 +34,10 @@ async def test_passenger_stream_retry_and_assigned_summary(
 
     def stream(self, messages):
         calls.append(messages)
-        return original(MockProvider(chunk_delay=0, fail_after_two=len(calls) == 1), messages)
+        return original(
+            MockProvider(chunk_delay=0, fail_after_two=not initial_only and len(calls) == 1),
+            messages,
+        )
 
     monkeypatch.setattr(MockProvider, "stream", stream)
 
@@ -56,6 +60,17 @@ async def test_passenger_stream_retry_and_assigned_summary(
     assert created.status_code == 201
     case_id = UUID(created.json()["id"])
     root = f"/api/v1/cases/{case_id}"
+    if initial_only:
+        body = {"content": report, "client_message_id": payload["client_message_id"]}
+        for _ in range(2):
+            response = await client.post(root + "/chat/stream", json=body)
+            assert response.status_code == 200
+            assert "message_end" in response.text
+        assert len(calls) == 1
+        history = (await client.get(root + "/messages")).json()
+        assert history["total"] == 2
+        assert sum(m["content"] == report for m in history["items"]) == 1
+        return
     url = root + "/summary"
     agent = accounts_and_trips["agent_id"]
     async with session_factory.begin() as session:
@@ -134,7 +149,8 @@ async def test_passenger_stream_retry_and_assigned_summary(
     draft = await client.post(url)
     assert draft.status_code == 201
     assert draft.json()["source_message_count"] == 4
-    assert correction in draft.json()["item_specifications"]
-    assert report in draft.json()["item_specifications"]
+    facts = draft.json()["item_specifications"]
+    assert "سرمه‌ای" in facts and "مشکی" not in facts
+    assert "کیف" in facts and "صندلی عقب" in facts
     assert "private" not in draft.text and "other" not in draft.text
     assert (await client.get(url)).json() == draft.json()

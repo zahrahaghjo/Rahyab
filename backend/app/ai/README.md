@@ -17,7 +17,7 @@ See the [application setup](../../../README.md) for database and server startup.
 `.env`. Run the server from `backend/` to use its local configuration. The
 default `LLM_MODE=mock` needs no network or key. Follow-ups use simple Persian
 keyword rules, four chunks one second apart and optional test interruption
-after two. Summary mocks quote selected passenger excerpts. Neither simulates
+after two. Summary mocks use Persian heuristics on passenger excerpts to apply explicit color corrections and suggest a question about missing details. Neither simulates
 model reasoning. Keep delivery and automated tests in mock mode.
 
 AvalAI example for separately authorized evaluation only

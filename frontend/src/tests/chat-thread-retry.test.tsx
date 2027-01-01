@@ -207,12 +207,12 @@ function createChatServer(
   return server;
 }
 
-function renderThread(server: ChatServer) {
+function renderThread(server: ChatServer, initialMessageId?: string) {
   vi.stubGlobal('fetch', server.fetchMock);
   const store = createAppStore();
   render(
     <Provider store={store}>
-      <ChatThread caseId={caseId} />
+      <ChatThread caseId={caseId} initialMessageId={initialMessageId} />
     </Provider>,
   );
 }
@@ -234,6 +234,23 @@ function messageItem(content: string) {
 }
 
 describe('ChatThread retry', () => {
+  it('streams the saved report once using its original client ID', async () => {
+    const server = createChatServer([
+      makeMessage({
+        id: 'report',
+        role: 'passenger',
+        content: 'bag',
+        client_message_id: 'original',
+      }),
+    ]);
+    renderThread(server, 'original');
+    await waitFor(() => expect(server.streamRequests).toHaveLength(1));
+    expect(server.streamRequests[0].body).toEqual({
+      content: 'bag',
+      client_message_id: 'original',
+    });
+  });
+
   it('shows retry only for assistant messages with can_retry true', async () => {
     const server = createChatServer([
       makeMessage({

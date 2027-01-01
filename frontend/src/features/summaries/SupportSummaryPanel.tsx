@@ -307,8 +307,8 @@ export function SupportSummaryPanel({
                 className="mt-1.5 w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm font-normal leading-6 outline-none focus:border-brand disabled:opacity-70"
               />
             </label>
-            <label className="text-xs font-semibold text-ink">
-              ابهام‌ها
+            <label className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-950">
+              اطلاعات ناقص و ابهام‌ها
               <textarea
                 aria-label="ابهام‌های خلاصه"
                 rows={2}
@@ -322,8 +322,8 @@ export function SupportSummaryPanel({
                 className="mt-1.5 w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm font-normal leading-6 outline-none focus:border-brand disabled:opacity-70"
               />
             </label>
-            <label className="text-xs font-semibold text-ink">
-              پرسش پیشنهادی
+            <label className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold text-sky-950">
+              سؤال پیشنهادی برای مسافر
               <textarea
                 aria-label="پرسش پیشنهادی خلاصه"
                 rows={2}
