@@ -3,13 +3,20 @@ import { Fragment, useEffect, useState } from 'react';
 interface GeneratedTextProps {
   text: string;
   live?: boolean;
+  interrupted?: boolean;
 }
 
-export function GeneratedText({ text, live }: GeneratedTextProps) {
+export function GeneratedText({
+  text,
+  live,
+  interrupted = false,
+}: GeneratedTextProps) {
   const [shown, setShown] = useState(1);
-  const words = text.match(/\s*\S+\s*/g) ?? [];
+  const words = text.match(/\s*\S+\s*|\s+/g) ?? [];
   const progressive =
-    live && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    live &&
+    !interrupted &&
+    !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const pending = progressive && shown < words.length;
 
   useEffect(() => {
@@ -17,7 +24,7 @@ export function GeneratedText({ text, live }: GeneratedTextProps) {
 
     const timer = window.setInterval(() => {
       setShown((count) => count + 1);
-    }, 45);
+    }, 100);
 
     return () => window.clearInterval(timer);
   }, [pending]);

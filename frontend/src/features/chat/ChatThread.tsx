@@ -48,7 +48,9 @@ export function ChatThread({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [sending, setSending] = useState(false);
-  const [liveReplyId, setLiveReplyId] = useState<string | null>(null);
+  const [liveReplyIds, setLiveReplyIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
@@ -107,7 +109,10 @@ export function ChatThread({
   }, [caseId, fetchPage, refreshToken]);
 
   function upsertAssistant(id: string, nextContent: string) {
-    setLiveReplyId(id);
+    setLiveReplyIds((current) => {
+      if (current.has(id)) return current;
+      return new Set(current).add(id);
+    });
     setMessages((current) => {
       const existing = current.find((item) => item.id === id);
       const assistantMessage: CaseMessage = {
@@ -340,7 +345,8 @@ export function ChatThread({
                 ) : isAssistant ? (
                   <GeneratedText
                     text={message.content}
-                    live={message.id === liveReplyId && !isInterrupted}
+                    live={liveReplyIds.has(message.id)}
+                    interrupted={Boolean(isInterrupted)}
                   />
                 ) : (
                   message.content

@@ -49,4 +49,30 @@ describe('GeneratedText', () => {
         .querySelectorAll('.text-generate-word'),
     ).toHaveLength(6);
   });
+
+  it('drains queued words after the final chunk and preserves partial text when interrupted', () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(
+        <GeneratedText text="سلام " live />,
+      );
+      expect(container.textContent).toBe('سلام ');
+
+      rerender(<GeneratedText text="سلام دنیا خوب هستی" live />);
+      expect(container.textContent).toBe('سلام ');
+      act(() => vi.advanceTimersByTime(45));
+      expect(container.textContent).toBe('سلام دنیا ');
+      act(() => vi.advanceTimersByTime(90));
+      expect(container.textContent).toBe('سلام دنیا خوب هستی');
+
+      rerender(
+        <GeneratedText text="سلام دنیا خوب هستی ناتمام" live interrupted />,
+      );
+      expect(container.textContent).toBe('سلام دنیا خوب هستی ناتمام');
+      act(() => vi.advanceTimersByTime(200));
+      expect(container.textContent).toBe('سلام دنیا خوب هستی ناتمام');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
