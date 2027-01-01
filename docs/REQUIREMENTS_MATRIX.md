@@ -13,7 +13,7 @@ Source of truth: Quera's `پروژه_اول_نسخه_کامل.md`, pages 1–19.
 | 4 | New messages and assignment changes visible in two browsers within two seconds without refresh; preserve agent draft | Revision-aware updates | A11, A12 |
 | 5 | Only current agent replies; one claim winner; claim stops active AI stream, opening chat does not; rejected agent draft preserved | Cases/chat | A03, A04, A11 |
 | 5 | Same message ID stores once and invokes AI once; a new ID is a new message; AI retry does not reinsert accepted user message | Chat idempotency | A02, A04 |
-| 6 | Editable driver report with unique code, vehicle, type, location, found time, private marker; code search and filters | Found reports | A07 |
+| 6 | Editable driver report with unique code and required vehicle, type, location, found time, private marker; code search and filters | Found reports | A07 |
 | 6 | Explainable comparisons refreshed after edits; retain unmatched items; private marker only for support and excluded from AI | Matching and schemas | A14 |
 | 7 | Reasoned reservation/cancellation; current-assignee authorization for reserve/cancel/handover/close; delivered item is terminal | Reservations | A05, A06, A10 |
 | 7 | One concurrent reservation winner; both agent panels update; passenger sees own outcomes only; reassignment preserves reservation/history | Reservations and cases | A05, A06, A11 |

@@ -29,9 +29,9 @@ class FoundReport(Base):
     nullable=False,
     index=True)
 
-    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=True, index=True)
+        ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=False, index=True)
 
     item_type: Mapped[str] = mapped_column(
         String(100), nullable=False)

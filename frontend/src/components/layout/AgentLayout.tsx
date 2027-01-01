@@ -7,7 +7,6 @@ import {
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
 import wordmark from '../../assets/rahyab-wordmark-ink.svg';
-import { Button } from '../common/Button';
 import { useAuth } from '../../features/auth';
 
 const navigation = [
@@ -87,16 +86,25 @@ export function AgentLayout() {
                 </span>
               </span>
             )}
-            <Button
-              variant="ghost"
-              onClick={handleLogout}
-              disabled={isLoggingOut}
-              aria-label="خروج از حساب"
-              className="min-w-11 px-3 text-red-600 hover:text-red-700"
-            >
-              <LogOut aria-hidden="true" />
-              <span className="sr-only">خروج از حساب</span>
-            </Button>
+            <div className="group relative">
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={isLoggingOut}
+                aria-label="خروج از حساب"
+                aria-describedby="logout-tooltip"
+                className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <LogOut size={18} aria-hidden="true" className="rotate-180" />
+              </button>
+              <span
+                id="logout-tooltip"
+                role="tooltip"
+                className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[11px] font-medium leading-none text-white opacity-0 shadow-card transition duration-150 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
+              >
+                {isLoggingOut ? 'در حال خروج...' : 'خروج از حساب'}
+              </span>
+            </div>
           </div>
         </div>
       </header>

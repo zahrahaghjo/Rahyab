@@ -51,6 +51,50 @@ async def test_agent_creates_report_with_unique_tracking_code_and_private_marker
     assert data["found_item_id"]
 
 
+async def test_vehicle_is_required_for_found_item_create_and_list_is_support_only(
+    client: AsyncClient,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    await _login(client, "agent-a", "agent-a-password")
+    vehicles = await client.get("/api/v1/vehicles")
+    assert vehicles.status_code == 200, vehicles.text
+    assert any(
+        vehicle["id"] == str(accounts_and_trips["shared_vehicle_id"])
+        and vehicle["model"]
+        and vehicle["plate_number"]
+        for vehicle in vehicles.json()
+    )
+
+    missing_vehicle = await client.post(
+        "/api/v1/found-items",
+        json={
+            "item_type": "bag",
+            "description": "Black travel bag",
+            "location": "Rear seat",
+            "private_marker": "Small red ribbon inside",
+            "found_at": "2026-12-29T10:00:00Z",
+        },
+    )
+    assert missing_vehicle.status_code == 422
+
+    null_vehicle = await client.post(
+        "/api/v1/found-items",
+        json={
+            "vehicle_id": None,
+            "item_type": "bag",
+            "description": "Black travel bag",
+            "location": "Rear seat",
+            "private_marker": "Small red ribbon inside",
+            "found_at": "2026-12-29T10:00:00Z",
+        },
+    )
+    assert null_vehicle.status_code == 422
+
+    await _login(client, "passenger-a", "passenger-a-password")
+    forbidden = await client.get("/api/v1/vehicles")
+    assert forbidden.status_code == 403
+
+
 async def test_search_filter_update_and_matching_explanation(
     client: AsyncClient,
     session_factory,
@@ -130,6 +174,7 @@ async def test_passenger_cannot_read_support_found_items(
 ) -> None:
     async with session_factory.begin() as session:
         item = FoundItem(
+            vehicle_id=accounts_and_trips["shared_vehicle_id"],
             item_type="bag",
             description="Private clue item",
             location="rear",
@@ -167,8 +212,8 @@ async def test_merge_preserves_codes_and_one_shared_reservation_state(
         session.add_all([case, *items])
         await session.flush()
         reports = [
-            FoundReport(tracking_code="F-710001", found_item_id=items[0].id, item_type="electronics", description="Earbud case", location="front", found_at=items[0].found_at, status="active"),
-            FoundReport(tracking_code="F-820001", found_item_id=items[1].id, item_type="electronics", description="Earbud case", location="rear", found_at=items[1].found_at, status="active"),
+            FoundReport(tracking_code="F-710001", found_item_id=items[0].id, vehicle_id=items[0].vehicle_id, item_type="electronics", description="Earbud case", location="front", found_at=items[0].found_at, status="active"),
+            FoundReport(tracking_code="F-820001", found_item_id=items[1].id, vehicle_id=items[1].vehicle_id, item_type="electronics", description="Earbud case", location="rear", found_at=items[1].found_at, status="active"),
         ]
         session.add_all(reports)
         await session.flush()
@@ -209,14 +254,14 @@ async def test_merge_rejects_two_active_reservations_without_partial_changes(
             Case(passenger_id=accounts_and_trips["passenger_b_id"], trip_id=accounts_and_trips["passenger_b_shared_trip_id"], assigned_agent_id=accounts_and_trips["agent_id"], item_type="bag", description="Black bag"),
         ]
         items = [
-            FoundItem(item_type="bag", description="Black bag", location="front", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
-            FoundItem(item_type="bag", description="Black bag", location="rear", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
+            FoundItem(vehicle_id=accounts_and_trips["shared_vehicle_id"], item_type="bag", description="Black bag", location="front", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
+            FoundItem(vehicle_id=accounts_and_trips["other_vehicle_id"], item_type="bag", description="Black bag", location="rear", private_marker="zipper mark", status="reserved", found_at=datetime.now(timezone.utc)),
         ]
         session.add_all([*cases, *items])
         await session.flush()
         reports = [
-            FoundReport(tracking_code="F-710002", found_item_id=items[0].id, item_type="bag", description="Black bag", location="front", found_at=items[0].found_at, status="active"),
-            FoundReport(tracking_code="F-820002", found_item_id=items[1].id, item_type="bag", description="Black bag", location="rear", found_at=items[1].found_at, status="active"),
+            FoundReport(tracking_code="F-710002", found_item_id=items[0].id, vehicle_id=items[0].vehicle_id, item_type="bag", description="Black bag", location="front", found_at=items[0].found_at, status="active"),
+            FoundReport(tracking_code="F-820002", found_item_id=items[1].id, vehicle_id=items[1].vehicle_id, item_type="bag", description="Black bag", location="rear", found_at=items[1].found_at, status="active"),
         ]
         session.add_all(reports)
         await session.flush()

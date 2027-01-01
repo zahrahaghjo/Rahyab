@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class FoundItemCreateRequest(BaseModel):
-    vehicle_id: UUID | None = None
+    vehicle_id: UUID
     item_type: str = Field(min_length=1, max_length=100)
     description: str = Field(min_length=1)
     location: str = Field(min_length=1, max_length=255)
@@ -35,12 +35,19 @@ class FoundItemUpdateRequest(BaseModel):
             raise ValueError("Value cannot be blank")
         return value.strip() if value is not None else None
 
+    @field_validator("vehicle_id", mode="before")
+    @classmethod
+    def vehicle_cannot_be_cleared(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Vehicle is required")
+        return value
+
 
 class FoundItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    vehicle_id: UUID | None
+    vehicle_id: UUID
     item_type: str
     description: str
     location: str
@@ -58,7 +65,7 @@ class FoundReportResponse(BaseModel):
     tracking_code: str
     found_item_id: UUID
     item_status: str
-    vehicle_id: UUID | None
+    vehicle_id: UUID
     item_type: str
     description: str
     location: str
@@ -85,6 +92,19 @@ class FoundReportUpdateRequest(BaseModel):
         if value is not None and not value.strip():
             raise ValueError("Value cannot be blank")
         return value.strip() if value is not None else None
+
+    @field_validator("vehicle_id", mode="before")
+    @classmethod
+    def vehicle_cannot_be_cleared(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Vehicle is required")
+        return value
+
+
+class VehicleOption(BaseModel):
+    id: UUID
+    model: str
+    plate_number: str
 
 
 class FoundReportListResponse(BaseModel):

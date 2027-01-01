@@ -2,7 +2,10 @@ import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { getApiErrorMessage } from '../api/apiError';
-import { useGetFoundReportsQuery } from '../api/foundItemsApi';
+import {
+  useGetFoundReportsQuery,
+  useGetVehiclesQuery,
+} from '../api/foundItemsApi';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
@@ -38,15 +41,12 @@ const itemTypeOptions: SelectFieldOption[] = [
   })),
 ];
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 10;
 
 export function FoundItemsPage() {
   const [searchInput, setSearchInput] = useState('');
-  const [vehicleInput, setVehicleInput] = useState('');
+  const [vehicleIdFilter, setVehicleIdFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [itemTypeFilter, setItemTypeFilter] = useState<ItemType | 'all'>('all');
   const [page, setPage] = useState(1);
@@ -56,26 +56,18 @@ export function FoundItemsPage() {
     searchInput.trim(),
     SEARCH_DEBOUNCE_MS,
   );
-  const [appliedVehicleId, setAppliedVehicleId] = useState('');
-
-  const normalizedVehicle = vehicleInput.trim();
-  const vehicleInvalid =
-    normalizedVehicle !== '' && !UUID_PATTERN.test(normalizedVehicle);
-
-  function updateVehicleInput(value: string) {
-    setVehicleInput(value);
-    const trimmed = value.trim();
-    if (trimmed === '' || UUID_PATTERN.test(trimmed)) {
-      setAppliedVehicleId(trimmed);
-      setPage(1);
-    }
-  }
+  const {
+    data: vehicles = [],
+    isLoading: vehiclesLoading,
+    isError: vehiclesError,
+    refetch: refetchVehicles,
+  } = useGetVehiclesQuery();
 
   const query = useGetFoundReportsQuery({
     q: debouncedSearch || undefined,
     status: statusFilter === 'all' ? undefined : statusFilter,
     item_type: itemTypeFilter === 'all' ? undefined : itemTypeFilter,
-    vehicle_id: appliedVehicleId || undefined,
+    vehicle_id: vehicleIdFilter || undefined,
     page,
     page_size: PAGE_SIZE,
   });
@@ -85,17 +77,16 @@ export function FoundItemsPage() {
   const activePageSize = query.data?.page_size ?? PAGE_SIZE;
   const hasActiveFilters =
     searchInput.trim() !== '' ||
-    normalizedVehicle !== '' ||
+    vehicleIdFilter !== '' ||
     statusFilter !== 'all' ||
     itemTypeFilter !== 'all';
 
   function clearFilters() {
     setSearchInput('');
-    setVehicleInput('');
+    setVehicleIdFilter('');
     setStatusFilter('all');
     setItemTypeFilter('all');
     setDebouncedSearchNow('');
-    setAppliedVehicleId('');
     setPage(1);
   }
 
@@ -180,26 +171,45 @@ export function FoundItemsPage() {
             </span>
           </label>
           <label className="text-xs font-medium text-muted">
-            وسیله
-            <input
-              value={vehicleInput}
-              onChange={(event) => updateVehicleInput(event.target.value)}
-              aria-label="فیلتر بر اساس وسیله"
-              aria-invalid={vehicleInvalid}
-              aria-describedby={
-                vehicleInvalid ? 'vehicle-filter-error' : undefined
-              }
-              placeholder="UUID وسیله"
-              dir="rtl"
-              className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-right text-sm outline-none focus:border-brand"
+            وسیله نقلیه
+            <SelectField
+              className="mt-1.5"
+              ariaLabel="فیلتر بر اساس وسیله نقلیه"
+              searchable
+              searchPlaceholder="شماره پلاک را وارد کنید…"
+              searchAriaLabel="جست‌وجوی فیلتر خودرو با شماره پلاک"
+              disabled={vehiclesLoading || vehiclesError}
+              value={vehicleIdFilter}
+              options={[
+                { value: '', label: 'همه خودروها' },
+                ...vehicles.map((vehicle) => ({
+                  value: vehicle.id,
+                  label: `${vehicle.model} — ${vehicle.plate_number}`,
+                })),
+              ]}
+              onChange={(value) => {
+                setVehicleIdFilter(value);
+                setPage(1);
+              }}
             />
-            {vehicleInvalid && (
+            {vehiclesLoading && (
+              <span className="mt-1 block text-[11px] font-normal text-muted">
+                در حال دریافت خودروها…
+              </span>
+            )}
+            {vehiclesError && (
               <span
-                id="vehicle-filter-error"
                 role="alert"
                 className="mt-1 block text-[11px] font-normal text-red-700"
               >
-                شناسه وسیله باید یک UUID معتبر باشد.
+                دریافت خودروها ناموفق بود.{' '}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void refetchVehicles()}
+                >
+                  تلاش دوباره
+                </button>
               </span>
             )}
           </label>
@@ -298,15 +308,16 @@ export function FoundItemsPage() {
         />
       ) : (
         <>
-          <div className="overflow-x-auto md:overflow-hidden md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
+          <div className="overflow-x-auto md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
             <table
               aria-label="گزارش‌های رانندگان"
-              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:space-y-0"
+              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:min-w-[1080px] md:space-y-0"
             >
               <thead className="hidden md:table-header-group">
                 <tr className="bg-page/70">
                   {[
                     'کد رهگیری',
+                    'خودرو',
                     'شرح',
                     'نوع وسیله',
                     'وضعیت گزارش',
@@ -318,7 +329,7 @@ export function FoundItemsPage() {
                     <th
                       key={label}
                       scope="col"
-                      className="whitespace-nowrap border-b border-line px-4 py-3 text-right text-xs font-semibold text-muted"
+                      className="whitespace-nowrap border-b border-line px-3 py-3 text-right text-xs font-semibold text-muted"
                     >
                       {label}
                     </th>

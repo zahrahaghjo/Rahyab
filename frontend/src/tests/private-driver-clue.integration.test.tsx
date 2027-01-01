@@ -33,7 +33,7 @@ const driverReport: FoundReport = {
   tracking_code: 'F-123456',
   found_item_id: 'found-item-1',
   item_status: 'free',
-  vehicle_id: null,
+  vehicle_id: 'vehicle-1',
   item_type: 'bag',
   description: 'کوله‌پشتی مشکی',
   location: 'صندلی عقب',
@@ -45,7 +45,7 @@ const driverReport: FoundReport = {
 function foundItem(privateMarker: unknown) {
   return {
     id: 'found-item-1',
-    vehicle_id: null,
+    vehicle_id: 'vehicle-1',
     item_type: 'bag',
     description: 'کوله‌پشتی مشکی',
     location: 'صندلی عقب',
@@ -189,6 +189,12 @@ function createServer(options?: {
         if (path === '/api/v1/cases/case-1/chat/stream' && method === 'POST') {
           return sseResponse();
         }
+      }
+
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: 'vehicle-1', model: 'Volvo', plate_number: 'TEST-11' },
+        ]);
       }
 
       if (path === '/api/v1/trips' && method === 'GET') {

@@ -4,7 +4,8 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 
 from app.ai.exceptions import AIProviderError
-from app.ai.schemas import ModelMessage, SummaryResult
+from app.ai.offline_summary import offline_summary
+from app.ai.schemas import ModelMessage
 
 
 def _report(messages: Sequence[ModelMessage]) -> str:
@@ -48,15 +49,5 @@ class MockProvider:
 
 
 class SummaryMockProvider(MockProvider):
-    """Quote bounded passenger excerpts without inventing item attributes."""
-
     async def complete(self, messages: Sequence[ModelMessage]) -> str:
-        question = "".join(self._chunks(messages))
-        needs_detail = question.endswith("؟")
-        return SummaryResult(
-            item_specifications="گزارش مسافر در حالت آزمایشی: " + _report(messages),
-            missing_information="محل یا نشانهٔ وسیله نیاز به بررسی دارد."
-            if needs_detail
-            else "نیازی نیست",
-            suggested_question=question if needs_detail else "نیازی نیست",
-        ).model_dump_json()
+        return offline_summary(messages).model_dump_json()

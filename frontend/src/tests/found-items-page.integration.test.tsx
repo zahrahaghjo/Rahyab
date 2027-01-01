@@ -39,7 +39,7 @@ const reports: FoundReport[] = [
     tracking_code: 'F-123456',
     found_item_id: 'found-item-1',
     item_status: 'free',
-    vehicle_id: null,
+    vehicle_id: 'vehicle-1',
     item_type: 'bag',
     description: 'کوله‌پشتی مشکی با زیپ نقره‌ای',
     location: 'صندلی عقب',
@@ -52,7 +52,7 @@ const reports: FoundReport[] = [
     tracking_code: 'F-654321',
     found_item_id: 'found-item-2',
     item_status: 'reserved',
-    vehicle_id: null,
+    vehicle_id: 'vehicle-2',
     item_type: 'documents',
     description: 'پوشه آبی مدارک سفر',
     location: 'زیر صندلی جلو',
@@ -101,6 +101,13 @@ function createServer(options?: {
           );
         }
         return jsonResponse(currentUser);
+      }
+
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: 'vehicle-1', model: 'سمند', plate_number: 'TEST-1' },
+          { id: 'vehicle-2', model: 'پژو', plate_number: 'TEST-2' },
+        ]);
       }
 
       if (path === '/api/v1/cases' && method === 'GET') {
@@ -483,6 +490,11 @@ describe('Lost items management page', () => {
     expect(
       within(list).getByRole('columnheader', { name: 'کد رهگیری' }),
     ).not.toBeNull();
+    expect(
+      within(list).getByRole('columnheader', { name: 'خودرو' }),
+    ).not.toBeNull();
+    expect(within(list).getByText('سمند')).not.toBeNull();
+    expect(within(list).getByText('TEST-1')).not.toBeNull();
     expect(
       within(list).getByRole('columnheader', { name: 'شرح' }),
     ).not.toBeNull();
