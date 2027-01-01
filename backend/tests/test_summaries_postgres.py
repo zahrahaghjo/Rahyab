@@ -268,8 +268,14 @@ async def test_correction_during_generation(session_factory, assigned_case, monk
             with pytest.raises(AppException) as error:
                 await asyncio.wait_for(create_summary(db, case.id, agent), 5)
             assert error.value.code == "SUMMARY_SOURCE_CHANGED"
+        async def verify_correction(self, messages):
+            assert CORRECTION in messages[-1].content
+            return await complete(self, messages)
+
+        monkeypatch.setattr(SummaryMockProvider, "complete", verify_correction)
         fresh = await create_summary(db, case.id, agent)
-        assert fresh.version == 1 and CORRECTION in fresh.item_specifications
+        assert fresh.version == 1 and not fresh.is_stale
+        assert "سرمه‌ای" in fresh.item_specifications and "مشکی" not in fresh.item_specifications
 
 
 async def test_concurrent_case_privacy(
@@ -286,6 +292,7 @@ async def test_concurrent_case_privacy(
             description="metadata-secret",
         )
         fields = dict(
+            vehicle_id=accounts_and_trips["shared_vehicle_id"],
             item_type="bag",
             description="driver-secret",
             location="rear",

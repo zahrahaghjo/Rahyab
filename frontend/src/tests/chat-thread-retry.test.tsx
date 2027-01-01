@@ -591,6 +591,39 @@ describe('ChatThread retry', () => {
     ).toHaveLength(1);
   });
 
+  it('renders separate SSE deltas before the response ends', async () => {
+    let activeStream: ReturnType<typeof controlledSseResponse> | undefined;
+    const server = createChatServer([], {
+      onStream: ({ signal }) => {
+        activeStream = controlledSseResponse(signal);
+        return activeStream.response;
+      },
+    });
+    renderThread(server);
+
+    await screen.findByText('هنوز پیامی در این پرونده ثبت نشده است.');
+    fireEvent.change(screen.getByLabelText('متن پیام'), {
+      target: { value: 'Check streaming in multiple deltas' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+    await waitFor(() => expect(activeStream).toBeDefined());
+
+    activeStream?.send('message_start', { message_id: 'assistant-stream' });
+    activeStream?.send('text_delta', { text: 'First chunk' });
+    await screen.findByText(generatedText('First chunk'));
+
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    expect(screen.getByText(generatedText('First chunk'))).not.toBeNull();
+    expect(
+      screen.queryByText(generatedText('First chunk second delta')),
+    ).toBeNull();
+
+    activeStream?.send('text_delta', { text: ' second delta' });
+    await screen.findByText(generatedText('First chunk second delta'));
+    activeStream?.send('message_end', { message_id: 'assistant-stream' });
+    activeStream?.close();
+  });
+
   it('keeps existing send and stop-stream behavior working', async () => {
     const server = createChatServer([], {
       onStream: ({ body, signal }) => {
