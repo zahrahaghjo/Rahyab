@@ -21,11 +21,6 @@ class MockProvider:
         report = _report(messages)
         location = any(word in report for word in ("صندلی", "صندوق", "داشبورد"))
         detail = any(word in report for word in ("بند", "سگک", "برچسب", "لکه", "زیپ"))
-        material = any(word in report for word in ("چرمی", "پارچه‌ای", "فلزی", "پلاستیکی"))
-        if material and not (detail or location) and not any(
-            color in report for color in ("مشکی", "سیاه", "قهوه", "قرمز", "آبی", "سبز", "سفید", "زرد", "خاکستری", "طوسی", "رنگ")
-        ):
-            return ("وسیلهٔ ", "شما ", "چه رنگی ", "بود؟")
         if location and detail:
             return ("ممنون ", "که جزئیات ", "وسیله رو ", "گفتید.")
         if detail:

@@ -110,5 +110,6 @@ usage when available. Estimates are not billing measurements.
 - In `response.py::ChatResponse.events`, replace the local history estimate
   with the expression above. Keep the synchronous on_attempt callback.
   Update tuple-based test fixtures and verify takeover during backoff.
-Cases saves the initial report without a ChatAttempt. The creation flow starts
-generation using the saved message UUID as `initial_message_id` on the chat stream.
+- Cases saves the initial report without a ChatAttempt. Agree on a start by
+  existing message ID with Cases before triggering it automatically. Resending
+  its client ID currently yields MESSAGE_ALREADY_SAVED.

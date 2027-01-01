@@ -16,7 +16,6 @@ from .attempts import ai_owned, expire, prepare
 from .response import ChatResponse
 from .schemas import (
     ChatStreamRequest,
-    InitialMessageRequest,
     InternalNoteListResponse,
     InternalNoteResponse,
     MessageReference,
@@ -161,7 +160,7 @@ async def add_note(
 @router.post("/chat/stream", response_class=ChatResponse, status_code=200)
 async def start(
     case_id: UUID,
-    data: ChatStreamRequest | InitialMessageRequest,
+    data: ChatStreamRequest,
     passenger: PassengerDependency,
     session: SessionDependency,
 ):

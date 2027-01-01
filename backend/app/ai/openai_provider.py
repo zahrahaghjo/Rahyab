@@ -57,8 +57,7 @@ def _choice(data: str | bytes, on_usage: UsageCallback | None) -> dict[str, Any]
         raise AIInvalidResponseError()
     if payload.get("error") is not None:
         raise AIProviderError()
-    # Some compatible servers omit choices entirely on usage-only frames.
-    choices = payload.get("choices", [] if isinstance(payload.get("usage"), dict) else None)
+    choices = payload.get("choices")
     if not isinstance(choices, list):
         raise AIInvalidResponseError()
     # Streaming usage may arrive in a final event with an empty choices array.
@@ -209,8 +208,6 @@ class OpenAIProvider:
                     if choice is None:
                         continue
                     reason = choice.get("finish_reason")
-                    if stopped and reason is None and choice.get("delta") in (None, {}):
-                        continue
                     if stopped or reason not in (None, "stop"):
                         raise AIInvalidResponseError()
                     stopped = reason == "stop"

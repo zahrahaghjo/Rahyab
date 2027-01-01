@@ -12,12 +12,6 @@ function preferMessage(
   candidate: CaseMessage,
 ) {
   if (!existing) return candidate;
-  if (
-    candidate.stream_status === 'streaming' &&
-    (existing.stream_status !== 'streaming' ||
-      existing.content.length > candidate.content.length)
-  )
-    return existing;
   if (isOptimistic(existing) && !isOptimistic(candidate)) return candidate;
   if (!isOptimistic(existing) && isOptimistic(candidate)) return existing;
   if (
@@ -39,7 +33,8 @@ export function sortMessages(messages: CaseMessage[]) {
   return [...messages].sort(
     (left, right) =>
       new Date(left.created_at).getTime() -
-        new Date(right.created_at).getTime() || left.id.localeCompare(right.id),
+        new Date(right.created_at).getTime() ||
+      left.id.localeCompare(right.id),
   );
 }
 

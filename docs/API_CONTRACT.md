@@ -147,14 +147,7 @@ Retry once the service is available.
   `role=agent` and `visibility=internal`, emit an internal `message.created`
   event, and are never returned by public message history or sent to AI.
   Admins have read-only access to this endpoint group.
-- After creation, POST `/cases/{case_id}/chat/stream` with
-  `{"initial_message_id":"<persisted passenger message UUID>"}`. Find this row by
-  matching the creation key to the public history's `client_message_id`. The
-  passenger must own the case. This creates no passenger row. A missing or
-  mismatched initial row returns 404, and a conversation already continued
-  without an initial attempt returns 409 (`QUESTION_UNAVAILABLE`). Replays
-  reuse the existing attempt even when it failed or is still running.
-- For a new turn, POST `/cases/{case_id}/chat/stream` with
+- POST `/cases/{case_id}/chat/stream` with
   `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
   Reuse the UUID for a transport retry. A fresh UUID creates another question.
   A duplicate replays the original response or reports its incomplete status
@@ -219,7 +212,7 @@ and per case. Expected conflicts return 409, including `ITEM_ALREADY_RESERVED`,
 
 ## SSE contract
 
-`POST /cases/{case_id}/chat/stream` accepts either `initial_message_id` alone or both `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
+`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
 
 Events:
 

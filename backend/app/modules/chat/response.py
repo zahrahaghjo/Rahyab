@@ -100,12 +100,7 @@ class ChatResponse(StreamingResponse):
                         parts.append(chunk)
                         yield text_delta(chunk)
                 answer = "".join(parts)
-            except Exception as error:
-                # Avoid provider bodies, prompt text, credentials and validation inputs.
-                logger.warning(
-                    "stream_failure chat=%s type=%s category=%s",
-                    reply.id, type(error).__name__, getattr(error, "category", "unknown"),
-                )
+            except Exception:
                 # A partial response must never be persisted as complete.
                 answer = ""
 
