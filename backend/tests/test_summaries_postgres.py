@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import re
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -10,10 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.ai.exceptions import AITimeoutError
 from app.ai.mock_provider import SummaryMockProvider
 from app.core.exceptions import AppException
 from app.database.base import Base
-from app.models import Case, CaseSummary, Message
+from app.models import Case, CaseSummary, FoundItem, FoundReport, Message
 from app.modules.summaries.schemas import DraftUpdate
 from app.modules.summaries.service import create_summary, get_summary, update_draft
 
@@ -174,3 +177,185 @@ async def test_delayed_generation_releases_locks_and_preserves_edit(
         assert caught.value.code == "SUMMARY_ALREADY_EXISTS"
         assert await get_summary(first, case.id, agent_id) == edited
         assert (await first.scalars(select(CaseSummary.id))).one() == draft.id
+
+
+REPORT = "کیس مشکی هندزفری‌ام روی صندلی عقب جا مونده. یه بند پارچه‌ای کوتاه هم داره."
+CORRECTION = "عکسش رو پیدا کردم. رنگ کیس رو اشتباه گفتم، سرمه‌ایه."
+
+
+def estimate(text):
+    return sum((len(piece) + 3) // 4 for piece in re.findall(r"\w+|[^\w\s]", text))
+
+
+async def test_long_report_correction_timeout_and_retry(
+    session_factory, assigned_case, monkeypatch
+):
+    case, agent = assigned_case
+    calls = []
+    complete = SummaryMockProvider.complete
+
+    async def record(self, messages):
+        calls.append(messages)
+        if len(calls) == 2:
+            raise AITimeoutError()
+        return await complete(self, messages)
+
+    monkeypatch.setattr(SummaryMockProvider, "complete", record)
+    async with session_factory.begin() as db:
+        original = (await db.scalars(select(Message))).one()
+        original.content = REPORT
+        filler = "لطفاً پیگیری کنید. " * 60
+        assert estimate(filler) > 180
+        db.add(
+            Message(
+                case_id=case.id,
+                sender_id=case.passenger_id,
+                role="passenger",
+                content=filler,
+                created_at=original.created_at + timedelta(microseconds=1),
+            )
+        )
+    async with session_factory() as db:
+        first = await create_summary(db, case.id, agent)
+        assert "مشکی" in first.item_specifications
+        async with db.begin():
+            db.add(
+                Message(
+                    case_id=case.id,
+                    sender_id=case.passenger_id,
+                    role="passenger",
+                    content=CORRECTION,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+        assert (await get_summary(db, case.id, agent)).is_stale
+        with pytest.raises(AppException) as error:
+            await create_summary(db, case.id, agent, expected_version=first.version)
+        assert error.value.code == "AI_TIMEOUT"
+        assert (await get_summary(db, case.id, agent)).id == first.id
+        fresh = await create_summary(db, case.id, agent, expected_version=first.version)
+    assert len(calls) == 3 and calls[1] == calls[2]
+    for messages in calls:
+        assert messages[0].role == "system"
+        assert 3 + sum(4 + estimate(m.content) for m in messages) <= 180
+        assert any("بند پارچه‌ای کوتاه" in m.content for m in messages[1:])
+    assert CORRECTION in calls[-1][-1].content
+    current = fresh.item_specifications.splitlines()[0]
+    assert "سرمه‌ای" in current and "مشکی" not in current
+    assert "بند پارچه‌ای کوتاه" in fresh.item_specifications
+    assert fresh.missing_information and fresh.suggested_question.count("؟") == 1
+
+
+async def test_correction_during_generation(session_factory, assigned_case, monkeypatch):
+    case, agent = assigned_case
+    complete = SummaryMockProvider.complete
+
+    async def delayed(self, messages):
+        async with session_factory.begin() as db:
+            db.add(
+                Message(
+                    case_id=case.id,
+                    sender_id=case.passenger_id,
+                    role="passenger",
+                    content=CORRECTION,
+                )
+            )
+        return await complete(self, messages)
+
+    async with session_factory() as db:
+        with monkeypatch.context() as patch:
+            patch.setattr(SummaryMockProvider, "complete", delayed)
+            with pytest.raises(AppException) as error:
+                await asyncio.wait_for(create_summary(db, case.id, agent), 5)
+            assert error.value.code == "SUMMARY_SOURCE_CHANGED"
+        fresh = await create_summary(db, case.id, agent)
+        assert fresh.version == 1 and CORRECTION in fresh.item_specifications
+
+
+async def test_concurrent_case_privacy(
+    session_factory, assigned_case, accounts_and_trips, monkeypatch
+):
+    first, agent = assigned_case
+    async with session_factory.begin() as db:
+        second = Case(
+            passenger_id=accounts_and_trips["passenger_b_id"],
+            trip_id=accounts_and_trips["passenger_b_shared_trip_id"],
+            assigned_agent_id=agent,
+            status="in_progress",
+            item_type="phone",
+            description="metadata-secret",
+        )
+        fields = dict(
+            item_type="bag",
+            description="driver-secret",
+            location="rear",
+            found_at=datetime.now(timezone.utc),
+        )
+        item = FoundItem(**fields, private_marker="marker-secret")
+        db.add_all([second, item])
+        await db.flush()
+        db.add(FoundReport(**fields, tracking_code="F-730091", found_item_id=item.id))
+        db.add(
+            Message(
+                case_id=first.id,
+                role="agent",
+                sender_id=agent,
+                visibility="internal",
+                content="note-secret",
+            )
+        )
+        db.add(
+            Message(
+                case_id=second.id,
+                role="passenger",
+                sender_id=second.passenger_id,
+                content="گوشی سفید",
+            )
+        )
+
+    barrier = asyncio.Barrier(2)
+    complete = SummaryMockProvider.complete
+
+    async def synchronized(self, messages):
+        await barrier.wait()
+        payload = " ".join(m.content for m in messages)
+        assert "secret" not in payload
+        assert ("گوشی سفید" in payload) != ("کیفم" in payload)
+        return await complete(self, messages)
+
+    monkeypatch.setattr(SummaryMockProvider, "complete", synchronized)
+    async with session_factory() as a, session_factory() as b:
+        one, two = await asyncio.wait_for(
+            asyncio.gather(create_summary(a, first.id, agent), create_summary(b, second.id, agent)),
+            10,
+        )
+        assert "کیفم" in one.item_specifications and "گوشی سفید" in two.item_specifications
+
+
+async def test_passenger_followup_stales_summary_once(client, assigned_case):
+    case, _ = assigned_case
+    root = f"/api/v1/cases/{case.id}"
+    url = root + "/chat/messages"
+    body = {"client_message_id": str(uuid4()), "content": CORRECTION}
+
+    async def login(name):
+        result = await client.post(
+            "/api/v1/auth/login", json={"username": name, "password": name + "-password"}
+        )
+        assert result.status_code == 200
+
+    await login("agent-a")
+    assert (await client.post(root + "/summary")).status_code == 201
+    assert (await client.post(url, json=body)).status_code == 403
+    await login("passenger-b")
+    assert (await client.post(url, json=body)).status_code == 404
+    await login("passenger-a")
+    assert (await client.get(root + "/summary")).status_code == 403
+    sent = await client.post(url, json=body)
+    assert sent.status_code == 200
+    assert (await client.post(url, json=body)).json() == sent.json()
+    assert (await client.post(url, json={**body, "content": "different"})).status_code == 409
+    await login("agent-a")
+    assert (await client.get(root + "/summary")).json()["is_stale"]
+    history = (await client.get(root + "/support/messages")).json()
+    assert history["total"] == 2 and history["items"][0]["content"] == CORRECTION

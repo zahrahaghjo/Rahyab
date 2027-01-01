@@ -5,9 +5,11 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { Provider } from 'react-redux';
 import { describe, expect, it, vi } from 'vitest';
 
+import { chatApi } from '../api/chat';
 import { createAppStore } from '../app/store';
 import { ChatThread } from '../features/chat/ChatThread';
 import type { CaseMessage } from '../features/chat/types';
@@ -207,12 +209,12 @@ function createChatServer(
   return server;
 }
 
-function renderThread(server: ChatServer, initialMessageId?: string) {
+function renderThread(server: ChatServer, initialClientId?: string) {
   vi.stubGlobal('fetch', server.fetchMock);
   const store = createAppStore();
   render(
     <Provider store={store}>
-      <ChatThread caseId={caseId} initialMessageId={initialMessageId} />
+      <ChatThread caseId={caseId} initialClientId={initialClientId} />
     </Provider>,
   );
 }
@@ -234,7 +236,7 @@ function messageItem(content: string) {
 }
 
 describe('ChatThread retry', () => {
-  it('streams the saved report once using its original client ID', async () => {
+  it('streams the saved report once by its persisted message ID', async () => {
     const server = createChatServer([
       makeMessage({
         id: 'report',
@@ -245,10 +247,7 @@ describe('ChatThread retry', () => {
     ]);
     renderThread(server, 'original');
     await waitFor(() => expect(server.streamRequests).toHaveLength(1));
-    expect(server.streamRequests[0].body).toEqual({
-      content: 'bag',
-      client_message_id: 'original',
-    });
+    expect(server.streamRequests[0].body).toEqual({ initial_message_id: 'report' });
   });
 
   it('shows retry only for assistant messages with can_retry true', async () => {
@@ -687,4 +686,77 @@ describe('ChatThread retry', () => {
     await screen.findByText('Question to stop');
     expect(screen.queryByRole('button', { name: 'توقف' })).toBeNull();
   });
+});
+
+it('starts the saved report once in StrictMode and recognizes fragmented Persian SSE', async () => {
+  const question = makeMessage({
+    id: 'q',
+    role: 'passenger',
+    client_message_id: 'key',
+    content: 'کیف چرمی',
+  });
+  const reply = makeMessage({
+    id: 'r',
+    role: 'assistant',
+    content: 'چه رنگی؟',
+  });
+  const server = createChatServer([question], {
+    onStream() {
+      const bytes = new TextEncoder().encode(
+        'event: message_start\r\ndata: {"message_id":"r"}\r\n\r\n' +
+          'event: text_delta\ndata: {"text":"چه "}\n\n' +
+          'event: text_delta\ndata: {"text":"رنگی؟"}\n\nevent: message_end\ndata: {"message_id":"r"}\n\n',
+      );
+      server.messages.push(reply);
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            const split = bytes.findIndex((b) => b > 127) + 1;
+            c.enqueue(bytes.slice(0, split));
+            c.enqueue(bytes.slice(split));
+            c.close();
+          },
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    },
+  });
+  vi.stubGlobal('fetch', server.fetchMock);
+  const mount = () =>
+    render(
+      <StrictMode>
+        <Provider store={createAppStore()}>
+          <ChatThread caseId={caseId} initialClientId="key" />
+        </Provider>
+      </StrictMode>,
+    );
+  const first = mount();
+  await screen.findByText(generatedText(reply.content));
+  expect(screen.getAllByText(question.content)).toHaveLength(1);
+  expect(screen.queryByText(/ناتمام|ارتباط قطع/)).toBeNull();
+  first.unmount();
+  mount();
+  await screen.findByText(generatedText(reply.content));
+  expect(server.streamRequests.map((r) => r.body)).toEqual([
+    { initial_message_id: 'q' },
+  ]);
+});
+
+it('rejects premature EOF after text without a matching message_end', async () => {
+  const server = createChatServer([], {
+    onStream: () =>
+      sseResponse([
+        { event: 'message_start', data: { message_id: 'reply' } },
+        { event: 'text_delta', data: { text: 'ناتمام' } },
+        { event: 'message_end', data: { message_id: 'different' } },
+      ]),
+  });
+  vi.stubGlobal('fetch', server.fetchMock);
+  await expect(
+    chatApi(caseId).stream(
+      { initial_message_id: 'question' },
+      new AbortController().signal,
+      vi.fn(),
+    ),
+  ).rejects.toThrow('ارتباط قطع شد.');
 });

@@ -1,6 +1,6 @@
 """Follow-up generation for authorized passenger reports."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from uuid import UUID
 
 from app.ai.exceptions import AIInvalidResponseError, AIProviderError
@@ -8,6 +8,7 @@ from app.ai.prompts import build_follow_up_messages
 from app.ai.provider import AIProvider, closing_resource
 from app.ai.retry import RetryPolicy
 from app.ai.schemas import ConversationContext
+from app.ai.tokens import conversation_tokens
 
 
 def _question_marks(text: str) -> int:
@@ -37,11 +38,15 @@ async def stream_follow_up(
     *,
     expected_case_id: UUID,
     retry: RetryPolicy = RetryPolicy(),
+    on_request: Callable[[int, int], None] | None = None,
 ) -> AsyncIterator[str]:
     """Yield plain text on demand. Close the generator if consumption stops early."""
     messages = build_follow_up_messages(context, expected_case_id=expected_case_id)
+    input_tokens = conversation_tokens(messages) if on_request else 0
     delivered = False
     for attempt in retry.attempts():
+        if on_request:
+            on_request(attempt, input_tokens)
         try:
             chunks = provider.stream(messages)
             has_text = False

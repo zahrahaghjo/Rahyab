@@ -38,4 +38,5 @@ async def open_provider(
             model=config.llm_model,
             client=http,
             on_usage=on_usage,
+            json_object=operation == "summary",
         )

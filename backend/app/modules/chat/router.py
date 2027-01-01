@@ -16,6 +16,7 @@ from .attempts import ai_owned, expire, prepare
 from .response import ChatResponse
 from .schemas import (
     ChatStreamRequest,
+    InitialMessageRequest,
     InternalNoteListResponse,
     InternalNoteResponse,
     MessageReference,
@@ -27,6 +28,7 @@ from .service import (
     add_internal_note,
     list_internal_notes,
     post_agent_message,
+    post_passenger_followup,
 )
 
 PassengerDependency = Annotated[User, Depends(require_roles("passenger"))]
@@ -157,10 +159,20 @@ async def add_note(
     )
 
 
+@router.post("/chat/messages", response_model=PublicMessage)
+async def passenger_followup(
+    case_id: UUID,
+    data: ChatStreamRequest,
+    passenger: PassengerDependency,
+    session: SessionDependency,
+) -> PublicMessage:
+    return await post_passenger_followup(session, case_id, passenger.id, data)
+
+
 @router.post("/chat/stream", response_class=ChatResponse, status_code=200)
 async def start(
     case_id: UUID,
-    data: ChatStreamRequest,
+    data: ChatStreamRequest | InitialMessageRequest,
     passenger: PassengerDependency,
     session: SessionDependency,
 ):

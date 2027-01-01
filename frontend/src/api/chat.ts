@@ -12,7 +12,9 @@ export interface Turn {
   stream_status: 'completed' | 'streaming' | 'cancelled' | 'failed';
 }
 export type Send =
-  { content: string; client_message_id: string } | { message_id: string };
+  | { initial_message_id: string }
+  | { content: string; client_message_id: string }
+  | { message_id: string };
 
 export function chatApi(caseId: string) {
   const root = base + '/cases/' + encodeURIComponent(caseId);
@@ -41,6 +43,17 @@ export function chatApi(caseId: string) {
   }
 
   return {
+    async followup(
+      content: string,
+      client_message_id: string,
+      signal: AbortSignal,
+    ) {
+      const res = await request('/chat/messages', signal, {
+        content,
+        client_message_id,
+      });
+      return res.json();
+    },
     async history(signal: AbortSignal) {
       const result: Turn[] = [];
       for (let page = 1; ; page++) {
@@ -99,7 +112,9 @@ export function chatApi(caseId: string) {
               update(id, text);
             }
             if (event === 'message_end' && id && payload.message_id === id)
-              return;
+              return id;
+            if (event === 'error' && payload.code === 'STREAM_CANCELLED')
+              throw new Error('پاسخ دستیار متوقف شد.');
             if (event === 'error')
               throw new Error('پاسخ کامل نشد. وضعیت پیام را بررسی کنید.');
           }

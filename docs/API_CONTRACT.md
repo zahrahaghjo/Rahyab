@@ -147,7 +147,20 @@ Retry once the service is available.
   `role=agent` and `visibility=internal`, emit an internal `message.created`
   event, and are never returned by public message history or sent to AI.
   Admins have read-only access to this endpoint group.
-- POST `/cases/{case_id}/chat/stream` with
+- For a passenger's own `waiting_agent` or `in_progress` case, POST
+  `/cases/{case_id}/chat/messages` with `content` and a UUID `client_message_id`.
+  Returns the public passenger message (200), including on identical replay.
+  Only new messages increment revision and emit `message.created`. No AI call.
+  Other states return 409 `SUPPORT_CHAT_UNAVAILABLE`, conflicting keys return
+  409 `CLIENT_MESSAGE_ID_CONFLICT`, and non-owned cases return 404.
+- After creation, POST `/cases/{case_id}/chat/stream` with
+  `{"initial_message_id":"<persisted passenger message UUID>"}`. Find this row by
+  matching the creation key to the public history's `client_message_id`. The
+  passenger must own the case. This creates no passenger row. A missing or
+  mismatched initial row returns 404, and a conversation already continued
+  without an initial attempt returns 409 (`QUESTION_UNAVAILABLE`). Replays
+  reuse the existing attempt even when it failed or is still running.
+- For a new turn, POST `/cases/{case_id}/chat/stream` with
   `{"content":"My bag is missing","client_message_id":"50fd7767-2e5e-46ff-853d-e109314f902b"}`.
   After case creation, start the first reply with the saved description and
   its original client_message_id. Only the sole initial public report may start
@@ -215,7 +228,7 @@ and per case. Expected conflicts return 409, including `ITEM_ALREADY_RESERVED`,
 
 ## SSE contract
 
-`POST /cases/{case_id}/chat/stream` accepts `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
+`POST /cases/{case_id}/chat/stream` accepts either `initial_message_id` alone or both `content` and `client_message_id`, and returns `text/event-stream`. Use `fetch` plus `ReadableStream` on the frontend because the request is POST with JSON and cookie credentials.
 
 Events:
 

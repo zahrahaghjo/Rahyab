@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
-import { chatApi } from '../../api/chat';
+import { chatApi, type Send as StreamRequest } from '../../api/chat';
 import { Button } from '../../components/common/Button';
 import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
@@ -22,8 +22,10 @@ import { mergeMessages } from './messages';
 import type { CaseMessage } from './types';
 
 interface ChatThreadProps {
+  supportChat?: boolean;
+  closed?: boolean;
   caseId: string;
-  initialMessageId?: string;
+  initialClientId?: string;
 }
 
 const senderLabels = {
@@ -33,7 +35,12 @@ const senderLabels = {
   system: 'سامانه',
 };
 
-export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
+export function ChatThread({
+  caseId,
+  initialClientId,
+  supportChat,
+  closed,
+}: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
   const api = useMemo(() => chatApi(caseId), [caseId]);
   const [messages, setMessages] = useState<CaseMessage[]>([]);
@@ -44,7 +51,9 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
+  const initialStarted = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const pendingFollowup = useRef<{ content: string; id: string } | null>(null);
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -96,7 +105,7 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
     };
   }, [caseId, fetchPage, refreshToken]);
 
-  const upsertAssistant = useCallback((id: string, nextContent: string) => {
+  function upsertAssistant(id: string, nextContent: string) {
     setMessages((current) => {
       const existing = current.find((item) => item.id === id);
       const assistantMessage: CaseMessage = {
@@ -110,12 +119,38 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
       };
       return mergeMessages(current, [assistantMessage]);
     });
-  }, []);
+  }
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || sending || controller.current) return;
+    if (!content || sending || controller.current || closed) return;
+
+    if (supportChat) {
+      const abort = new AbortController();
+      controller.current = abort;
+      setSending(true);
+      setSendError('');
+      if (pendingFollowup.current?.content !== content) {
+        pendingFollowup.current = { content, id: crypto.randomUUID() };
+      }
+      try {
+        const message: CaseMessage = await api.followup(
+          content,
+          pendingFollowup.current.id,
+          abort.signal,
+        );
+        setMessages((current) => mergeMessages(current, [message]));
+        pendingFollowup.current = null;
+        setDraft('');
+      } catch {
+        setSendError('ارسال پیام به پشتیبانی ناموفق بود. دوباره تلاش کنید.');
+      } finally {
+        controller.current = null;
+        setSending(false);
+      }
+      return;
+    }
 
     const clientMessageId = crypto.randomUUID();
     setDraft('');
@@ -133,20 +168,30 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
       ]),
     );
 
-    await streamQuestion(content, clientMessageId);
+    await streamReply({ content, client_message_id: clientMessageId });
   }
 
-  const streamQuestion = useCallback(
-    async (content: string, clientMessageId: string) => {
+  const streamReply = useCallback(
+    async (body: StreamRequest) => {
+      if (controller.current) return;
+      setRetryingId('message_id' in body ? body.message_id : null);
       const abortController = new AbortController();
       controller.current = abortController;
       setSendError('');
       setSending(true);
       try {
-        await api.stream(
-          { content, client_message_id: clientMessageId },
+        const id = await api.stream(
+          body,
           abortController.signal,
           upsertAssistant,
+        );
+        setMessages((current) =>
+          current.map((item) => {
+            if (item.id === id) return { ...item, stream_status: 'completed' };
+            if ('message_id' in body && item.id === body.message_id)
+              return { ...item, can_retry: false };
+            return item;
+          }),
         );
       } catch (error) {
         setSendError(
@@ -156,68 +201,43 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
         );
       } finally {
         if (controller.current === abortController) controller.current = null;
+        setRetryingId(null);
         setSending(false);
         setRefreshToken((value) => value + 1);
       }
     },
-    [api, upsertAssistant],
+    [api],
   );
 
-  const initialStarted = useRef(false);
   useEffect(() => {
-    const report = messages[0];
+    // Only creation navigation carries the key. Wait for persisted history
+    // so StrictMode's initial mount cleanup cannot abort the POST.
     if (
-      !initialMessageId ||
-      initialStarted.current ||
+      !initialClientId ||
       loading ||
-      controller.current ||
-      messages.length !== 1 ||
-      report?.role !== 'passenger' ||
-      report.client_message_id !== initialMessageId
+      initialStarted.current ||
+      messages.length !== 1
+    )
+      return;
+    const first = messages[0];
+    if (
+      first.role !== 'passenger' ||
+      first.client_message_id !== initialClientId
     )
       return;
     initialStarted.current = true;
-    void streamQuestion(report.content, initialMessageId);
-  }, [initialMessageId, loading, messages, streamQuestion]);
+    void streamReply({ initial_message_id: first.id });
+  }, [initialClientId, loading, messages, streamReply]);
 
-  async function handleRetry(message: CaseMessage) {
-    if (
-      message.role !== 'assistant' ||
-      message.can_retry !== true ||
-      controller.current
-    )
+  useEffect(() => {
+    if (sending || !messages.some((item) => item.stream_status === 'streaming'))
       return;
-
-    const abortController = new AbortController();
-    controller.current = abortController;
-    setSendError('');
-    setSending(true);
-    setRetryingId(message.id);
-
-    try {
-      await api.stream(
-        { message_id: message.id },
-        abortController.signal,
-        upsertAssistant,
-      );
-      setMessages((current) =>
-        current.map((item) =>
-          item.id === message.id ? { ...item, can_retry: false } : item,
-        ),
-      );
-    } catch (error) {
-      setSendError(
-        abortController.signal.aborted
-          ? 'پاسخ را متوقف کردید.'
-          : (error as Error).message,
-      );
-    } finally {
-      if (controller.current === abortController) controller.current = null;
-      setRetryingId(null);
-      setSending(false);
-      setRefreshToken((value) => value + 1);
-    }
-  }
+    const timer = window.setTimeout(
+      () => setRefreshToken((value) => value + 1),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [messages, sending]);
 
   const visibleMessages = messages.filter(
     (message) =>
@@ -359,7 +379,9 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
                       className="min-w-36 px-3.5"
                       disabled={sending}
                       aria-busy={isRetryingThisMessage}
-                      onClick={() => void handleRetry(message)}
+                      onClick={() =>
+                        void streamReply({ message_id: message.id })
+                      }
                     >
                       {isRetryingThisMessage ? (
                         <LoaderCircle
@@ -409,7 +431,7 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
           id="message"
           rows={1}
           value={draft}
-          disabled={sending}
+          disabled={sending || closed}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -436,7 +458,7 @@ export function ChatThread({ caseId, initialMessageId }: ChatThreadProps) {
         ) : (
           <Button
             type="submit"
-            disabled={!draft.trim()}
+            disabled={closed || !draft.trim()}
             aria-label="ارسال پیام"
             className="shrink-0 px-3.5"
           >

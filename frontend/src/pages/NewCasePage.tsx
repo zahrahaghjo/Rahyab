@@ -106,7 +106,7 @@ export function NewCasePage() {
       }).unwrap();
       navigate(`/cases/${createdCase.id}`, {
         replace: true,
-        state: { initialMessageId: requestKeyRef.current.id },
+        state: { initialClientId: requestKeyRef.current.id },
       });
     } catch (submitError) {
       setError(getCreateCaseErrorMessage(submitError));

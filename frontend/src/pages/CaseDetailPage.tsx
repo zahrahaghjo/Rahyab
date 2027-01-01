@@ -25,10 +25,10 @@ import { ChatThread } from '../features/chat';
 import { formatDateTime } from '../utils/formatDate';
 
 export function CaseDetailPage() {
-  const { caseId } = useParams();
   const { state } = useLocation();
+  const { caseId } = useParams();
   const {
-    data: caseItem,
+    currentData: caseItem,
     isLoading,
     isFetching,
     isError,
@@ -277,11 +277,16 @@ export function CaseDetailPage() {
           </div>
 
           <ChatThread
+            supportChat={
+              caseItem.status === 'waiting_agent' ||
+              caseItem.status === 'in_progress'
+            }
+            closed={caseItem.status === 'closed'}
             key={caseItem.id}
             caseId={caseItem.id}
-            initialMessageId={
+            initialClientId={
               caseItem.status === 'ai_handling'
-                ? state?.initialMessageId
+                ? state?.initialClientId
                 : undefined
             }
           />

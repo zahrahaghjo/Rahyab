@@ -57,7 +57,8 @@ def _choice(data: str | bytes, on_usage: UsageCallback | None) -> dict[str, Any]
         raise AIInvalidResponseError()
     if payload.get("error") is not None:
         raise AIProviderError()
-    choices = payload.get("choices")
+    # Some compatible servers omit choices entirely on usage-only frames.
+    choices = payload.get("choices", [] if isinstance(payload.get("usage"), dict) else None)
     if not isinstance(choices, list):
         raise AIInvalidResponseError()
     # Streaming usage may arrive in a final event with an empty choices array.
@@ -121,12 +122,14 @@ class OpenAIProvider:
         model: str,
         client: httpx.AsyncClient | None = None,
         on_usage: UsageCallback | None = None,
+        json_object: bool = False,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
         self._model = model
         self._client = client
         self._on_usage = on_usage
+        self._json_object = json_object
 
     @asynccontextmanager
     async def _request(
@@ -144,6 +147,13 @@ class OpenAIProvider:
                 raise AIContextError()
             turns.append({"role": turn.role, "content": turn.content})
         body = {"model": self._model, "messages": turns, "stream": stream}
+        if self._json_object and not stream:
+            body["response_format"] = {"type": "json_object"}
+            # This endpoint can mix reasoning and final JSON in the content field.
+            if self._url == "https://api.avalai.ir/v1/chat/completions" and self._model.startswith(
+                "deepseek-v4"
+            ):
+                body["thinking"] = {"type": "disabled"}
         headers = {"Authorization": f"Bearer {self._api_key}"}
         # Guard direct construction too. HTTPX can log the request URL.
         url = httpx.URL(self._url)
@@ -208,10 +218,17 @@ class OpenAIProvider:
                     if choice is None:
                         continue
                     reason = choice.get("finish_reason")
+                    delta = choice.get("delta")
+                    # AvalAI may serialize an empty trailing delta with nullable fields.
+                    if stopped and reason is None and (
+                        delta is None
+                        or isinstance(delta, dict)
+                        and all(value in (None, "", []) for value in delta.values())
+                    ):
+                        continue
                     if stopped or reason not in (None, "stop"):
                         raise AIInvalidResponseError()
                     stopped = reason == "stop"
-                    delta = choice.get("delta")
                     if delta is None:
                         continue
                     if not isinstance(delta, dict):

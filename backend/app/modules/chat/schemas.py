@@ -20,6 +20,10 @@ class ChatStreamRequest(MessageCreateRequest):
     pass
 
 
+class InitialMessageRequest(BaseModel):
+    initial_message_id: UUID
+
+
 class MessageReference(BaseModel):
     message_id: UUID
 

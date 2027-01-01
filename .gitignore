@@ -129,3 +129,10 @@ agent.md
 /.agents/skills/teach/
 /skills-lock.json
 ```
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# PDF files
+*.pdf

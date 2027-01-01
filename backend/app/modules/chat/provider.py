@@ -4,10 +4,9 @@ from collections.abc import Callable
 from contextlib import aclosing
 
 
-async def generate(case_id, history, *, on_attempt: Callable[[int], None]):
+async def generate(case_id, history, *, on_attempt: Callable[[int, int], None]):
     # Keep history and saved messages available if AI is not installed yet.
     from app.ai.factory import open_provider
-    from app.ai.retry import RetryPolicy
     from app.ai.schemas import ConversationContext, PublicMessage
     from app.ai.service import stream_follow_up
 
@@ -23,7 +22,7 @@ async def generate(case_id, history, *, on_attempt: Callable[[int], None]):
                 context,
                 provider,
                 expected_case_id=case_id,
-                retry=RetryPolicy(on_attempt=on_attempt),
+                on_request=on_attempt,
             )
         ) as chunks:
             async for chunk in chunks:

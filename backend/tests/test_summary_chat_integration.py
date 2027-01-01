@@ -61,7 +61,9 @@ async def test_passenger_stream_retry_and_assigned_summary(
     case_id = UUID(created.json()["id"])
     root = f"/api/v1/cases/{case_id}"
     if initial_only:
-        body = {"content": report, "client_message_id": payload["client_message_id"]}
+        history = (await client.get(root + "/messages")).json()["items"]
+        initial_message_id = next(message["id"] for message in history if message["content"] == report)
+        body = {"initial_message_id": initial_message_id}
         for _ in range(2):
             response = await client.post(root + "/chat/stream", json=body)
             assert response.status_code == 200
