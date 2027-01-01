@@ -20,6 +20,38 @@ interface SelectFieldProps {
   searchAriaLabel?: string;
 }
 
+interface DropdownPosition {
+  placement: 'top' | 'bottom';
+  maxHeight: number;
+}
+
+const VIEWPORT_MARGIN = 16;
+const TRIGGER_GAP = 8;
+const PREFERRED_PANEL_HEIGHT = 220;
+const MAX_PANEL_HEIGHT = 320;
+const MIN_PANEL_HEIGHT = 120;
+
+function measureDropdown(button: HTMLButtonElement): DropdownPosition {
+  const rect = button.getBoundingClientRect();
+  const spaceBelow = Math.max(
+    0,
+    window.innerHeight - rect.bottom - VIEWPORT_MARGIN - TRIGGER_GAP,
+  );
+  const spaceAbove = Math.max(0, rect.top - VIEWPORT_MARGIN - TRIGGER_GAP);
+  const placement: DropdownPosition['placement'] =
+    spaceBelow < PREFERRED_PANEL_HEIGHT && spaceAbove > spaceBelow
+      ? 'top'
+      : 'bottom';
+  const available = placement === 'top' ? spaceAbove : spaceBelow;
+  return {
+    placement,
+    maxHeight: Math.max(
+      MIN_PANEL_HEIGHT,
+      Math.min(MAX_PANEL_HEIGHT, available),
+    ),
+  };
+}
+
 export function SelectField({
   value,
   options,
@@ -33,6 +65,10 @@ export function SelectField({
 }: SelectFieldProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [dropdownPosition, setDropdownPosition] = useState<DropdownPosition>({
+    placement: 'bottom',
+    maxHeight: MAX_PANEL_HEIGHT,
+  });
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -46,6 +82,29 @@ export function SelectField({
         )
       : options;
 
+  function updateDropdownPosition() {
+    const button = buttonRef.current;
+    if (!button) return;
+    const next = measureDropdown(button);
+    setDropdownPosition((current) =>
+      current.placement === next.placement &&
+      current.maxHeight === next.maxHeight
+        ? current
+        : next,
+    );
+  }
+
+  function openDropdown() {
+    updateDropdownPosition();
+    setSearch('');
+    setOpen(true);
+  }
+
+  function closeDropdown() {
+    setOpen(false);
+    setSearch('');
+  }
+
   useEffect(() => {
     if (!open) return;
 
@@ -58,14 +117,31 @@ export function SelectField({
       }
     }
 
+    function handleViewportChange() {
+      const button = buttonRef.current;
+      if (!button) return;
+      const next = measureDropdown(button);
+      setDropdownPosition((current) =>
+        current.placement === next.placement &&
+        current.maxHeight === next.maxHeight
+          ? current
+          : next,
+      );
+    }
+
     document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
   }, [open, searchable]);
 
   function choose(nextValue: string) {
     onChange(nextValue);
-    setOpen(false);
-    setSearch('');
+    closeDropdown();
     buttonRef.current?.focus();
   }
 
@@ -76,8 +152,7 @@ export function SelectField({
       className={`relative ${className}`}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && open) {
-          setOpen(false);
-          setSearch('');
+          closeDropdown();
           buttonRef.current?.focus();
         }
       }}
@@ -89,13 +164,16 @@ export function SelectField({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => {
-          setSearch('');
-          setOpen(!open);
+          if (open) {
+            closeDropdown();
+          } else {
+            openDropdown();
+          }
         }}
         onKeyDown={(event) => {
           if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
             event.preventDefault();
-            setOpen(true);
+            openDropdown();
           }
         }}
         className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-1.5 text-sm text-ink transition-colors hover:border-brand/40 focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:opacity-60"
@@ -106,7 +184,10 @@ export function SelectField({
               <SelectedIcon size={16} aria-hidden="true" />
             </span>
           )}
-          <span className="truncate font-medium">
+          <span
+            className="truncate font-medium"
+            title={selected?.label ?? value}
+          >
             {selected?.label ?? value}
           </span>
         </span>
@@ -126,8 +207,7 @@ export function SelectField({
         aria-label={ariaLabel}
         onChange={(event) => {
           onChange(event.target.value);
-          setOpen(false);
-          setSearch('');
+          closeDropdown();
         }}
         className="sr-only"
       >
@@ -139,9 +219,16 @@ export function SelectField({
       </select>
 
       {open && (
-        <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+        <div
+          style={{ maxHeight: dropdownPosition.maxHeight }}
+          className={`absolute inset-x-0 z-30 flex flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card ${
+            dropdownPosition.placement === 'top'
+              ? 'bottom-full mb-2'
+              : 'top-full mt-2'
+          }`}
+        >
           {searchable && (
-            <div className="border-b border-line p-2">
+            <div className="shrink-0 border-b border-line p-2">
               <input
                 ref={searchRef}
                 type="search"
@@ -157,7 +244,7 @@ export function SelectField({
           <ul
             role="listbox"
             aria-label={ariaLabel}
-            className="max-h-64 space-y-0.5 overflow-y-auto p-1.5"
+            className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5"
           >
             {visibleOptions.length ? (
               visibleOptions.map((option) => {
@@ -187,7 +274,9 @@ export function SelectField({
                           <OptionIcon size={16} aria-hidden="true" />
                         </span>
                       )}
-                      <span className="flex-1 text-right">{option.label}</span>
+                      <span className="min-w-0 flex-1 text-right leading-5 [overflow-wrap:anywhere]">
+                        {option.label}
+                      </span>
                       {isSelected && (
                         <Check
                           size={16}
