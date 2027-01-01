@@ -20,6 +20,7 @@ import { Card } from '../components/common/Card';
 import { EmptyState } from '../components/common/EmptyState';
 import { ErrorState } from '../components/common/ErrorState';
 import { LoadingState } from '../components/common/LoadingState';
+import { PlateNumber } from '../components/common/PlateNumber';
 import { TripsEmptyIllustration } from '../features/trips';
 import { formatDateTime } from '../utils/formatDate';
 
@@ -201,12 +202,10 @@ export function TripsPage() {
                         <h3 className="text-[15px] font-bold leading-6 text-ink">
                           {trip.vehicle.model}
                         </h3>
-                        <span
-                          dir="ltr"
-                          className="inline-flex items-center rounded-full bg-page px-2.5 py-1 text-xs font-medium leading-none text-muted ring-1 ring-inset ring-line"
-                        >
-                          {trip.vehicle.plate_number}
-                        </span>
+                        <PlateNumber
+                          value={trip.vehicle.plate_number}
+                          className="rounded-full bg-page px-2.5 py-1 text-xs font-medium leading-none text-muted ring-1 ring-inset ring-line"
+                        />
                         <Badge tone={isActive ? 'info' : 'neutral'}>
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${

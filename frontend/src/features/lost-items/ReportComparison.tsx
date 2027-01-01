@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useGetReportMatchesQuery } from '../../api/foundItemsApi';
 import { useGetAgentCaseQuery } from '../../api/supportCasesApi';
 import { Badge } from '../../components/common/Badge';
+import { PlateNumber } from '../../components/common/PlateNumber';
 import { formatDateTime } from '../../utils/formatDate';
 import { agentItemTypeLabels } from '../cases/agentFixtures';
 import { caseStatusMeta } from '../cases/presentation';
@@ -118,10 +119,11 @@ function PassengerMatchCard({
               <p className="text-muted">وسیله سفر مسافر</p>
               {vehicle ? (
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-ink">
-                    {vehicle.model} ·{' '}
-                    <bdi dir="ltr">{vehicle.plate_number}</bdi>
-                  </span>
+                  <span className="font-medium text-ink">{vehicle.model}</span>
+                  <PlateNumber
+                    value={vehicle.plate_number}
+                    className="rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-inset ring-line/80"
+                  />
                   {vehicleComparison && (
                     <Badge tone={vehicleComparison.tone}>
                       {vehicleComparison.label}

@@ -1,4 +1,4 @@
-import { Plus, Search, X } from 'lucide-react';
+import { LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { getApiErrorMessage } from '../api/apiError';
@@ -44,6 +44,18 @@ const itemTypeOptions: SelectFieldOption[] = [
 const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 10;
 
+const reportColumns = [
+  { label: 'کد رهگیری', widthClass: 'md:w-[5.5rem]' },
+  { label: 'خودرو', widthClass: 'md:w-[8.75rem]' },
+  { label: 'شرح' },
+  { label: 'نوع وسیله', widthClass: 'md:w-[7.75rem]' },
+  { label: 'وضعیت گزارش', widthClass: 'md:w-[6.75rem]' },
+  { label: 'وضعیت شیء', widthClass: 'md:w-[7.5rem]' },
+  { label: 'محل پیدا شدن', widthClass: 'md:w-[9.5rem]' },
+  { label: 'زمان پیدا شدن', widthClass: 'md:w-[8rem]' },
+  { label: 'اقدامات', widthClass: 'md:w-[6rem]' },
+];
+
 export function FoundItemsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [vehicleIdFilter, setVehicleIdFilter] = useState('');
@@ -59,6 +71,7 @@ export function FoundItemsPage() {
   const {
     data: vehicles = [],
     isLoading: vehiclesLoading,
+    isFetching: vehiclesFetching,
     isError: vehiclesError,
     refetch: refetchVehicles,
   } = useGetVehiclesQuery();
@@ -96,17 +109,49 @@ export function FoundItemsPage() {
     setNotice({ trackingCode });
   }
 
+  const refreshing = query.isFetching || vehiclesFetching;
+
+  async function handleRefresh() {
+    setNotice(null);
+    await Promise.allSettled([query.refetch(), refetchVehicles()]);
+  }
+
   return (
-    <section className="space-y-6" data-testid="agent-found-items-page">
+    <section
+      dir="rtl"
+      className="space-y-6"
+      data-testid="agent-found-items-page"
+    >
       <PageHeader
         eyebrow="میز کار پشتیبانی"
         title="مدیریت اشیای پیداشده"
         description="گزارش‌های رانندگان را جست‌وجو، فیلتر و بررسی کنید."
         actions={
-          <Button onClick={() => setShowForm(true)}>
-            <Plus size={17} aria-hidden="true" />
-            <span className="mr-2">ثبت شیء پیداشده</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              aria-busy={refreshing}
+              aria-label="به‌روزرسانی فهرست گزارش‌ها"
+            >
+              {refreshing ? (
+                <LoaderCircle
+                  className="animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <RefreshCw size={17} aria-hidden="true" />
+              )}
+              <span className="mr-2">
+                {refreshing ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی'}
+              </span>
+            </Button>
+            <Button onClick={() => setShowForm(true)}>
+              <Plus size={17} aria-hidden="true" />
+              <span className="mr-2">ثبت شیء پیداشده</span>
+            </Button>
+          </div>
         }
       />
 
@@ -134,9 +179,9 @@ export function FoundItemsPage() {
         </Modal>
       )}
 
-      <Card className="p-4 sm:p-5" data-testid="found-items-filters">
+      <Card dir="rtl" className="p-4 sm:p-5" data-testid="found-items-filters">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(14rem,0.7fr)_minmax(10rem,0.7fr)_minmax(10rem,0.7fr)]">
-          <label className="text-xs font-medium text-muted">
+          <label className="min-w-0 text-xs font-medium text-muted">
             جست‌وجو بر اساس کد رهگیری یا شرح وسیله
             <span className="mt-1.5 flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-brand">
               <Search size={16} className="shrink-0" aria-hidden="true" />
@@ -170,7 +215,7 @@ export function FoundItemsPage() {
               قالب کد رهگیری: F-123456
             </span>
           </label>
-          <label className="text-xs font-medium text-muted">
+          <label className="min-w-0 text-xs font-medium text-muted">
             وسیله نقلیه
             <SelectField
               className="mt-1.5"
@@ -213,7 +258,7 @@ export function FoundItemsPage() {
               </span>
             )}
           </label>
-          <label className="text-xs font-medium text-muted">
+          <label className="min-w-0 text-xs font-medium text-muted">
             وضعیت گزارش
             <SelectField
               className="mt-1.5"
@@ -226,7 +271,7 @@ export function FoundItemsPage() {
               }}
             />
           </label>
-          <label className="text-xs font-medium text-muted">
+          <label className="min-w-0 text-xs font-medium text-muted">
             نوع وسیله
             <SelectField
               className="mt-1.5"
@@ -263,8 +308,8 @@ export function FoundItemsPage() {
           <button
             type="button"
             className="underline disabled:opacity-60"
-            onClick={() => void query.refetch()}
-            disabled={query.isFetching}
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
           >
             تلاش دوباره
           </button>
@@ -279,8 +324,8 @@ export function FoundItemsPage() {
         <ErrorState
           title="دریافت گزارش‌ها ناموفق بود"
           message={getApiErrorMessage(query.error)}
-          onRetry={() => void query.refetch()}
-          isRetrying={query.isFetching}
+          onRetry={() => void handleRefresh()}
+          isRetrying={refreshing}
         />
       ) : reports.length === 0 ? (
         <EmptyState
@@ -311,25 +356,15 @@ export function FoundItemsPage() {
           <div className="overflow-x-auto md:rounded-2xl md:border md:border-line/80 md:bg-surface md:shadow-card">
             <table
               aria-label="گزارش‌های رانندگان"
-              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:min-w-[1080px] md:space-y-0"
+              className="block w-full space-y-3 border-separate border-spacing-0 text-right text-sm md:table md:min-w-[1180px] md:table-fixed md:space-y-0"
             >
               <thead className="hidden md:table-header-group">
                 <tr className="bg-page/70">
-                  {[
-                    'کد رهگیری',
-                    'خودرو',
-                    'شرح',
-                    'نوع وسیله',
-                    'وضعیت گزارش',
-                    'وضعیت شیء',
-                    'محل پیدا شدن',
-                    'زمان پیدا شدن',
-                    'اقدامات',
-                  ].map((label) => (
+                  {reportColumns.map(({ label, widthClass }) => (
                     <th
                       key={label}
                       scope="col"
-                      className="whitespace-nowrap border-b border-line px-3 py-3 text-right text-xs font-semibold text-muted"
+                      className={`whitespace-nowrap border-b border-line px-3 py-3 text-right text-xs font-semibold text-muted${widthClass ? ` ${widthClass}` : ''}`}
                     >
                       {label}
                     </th>
@@ -350,8 +385,10 @@ export function FoundItemsPage() {
           />
         </>
       )}
-      {query.isFetching && !query.isLoading && (
-        <p className="text-xs text-muted">در حال به‌روزرسانی…</p>
+      {refreshing && !query.isLoading && (
+        <p role="status" className="text-xs text-muted">
+          در حال به‌روزرسانی…
+        </p>
       )}
       <p className="sr-only">{reports.length} گزارش نمایش داده شد.</p>
     </section>

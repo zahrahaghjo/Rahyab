@@ -20,6 +20,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import { ErrorState } from '../components/common/ErrorState';
 import { LoadingState } from '../components/common/LoadingState';
 import { PageHeader } from '../components/common/PageHeader';
+import { PlateNumber } from '../components/common/PlateNumber';
 import { ItemTypeSelect } from '../features/cases';
 import type { ItemType } from '../features/cases';
 import { formatDateTime } from '../utils/formatDate';
@@ -274,11 +275,11 @@ export function NewCasePage() {
                   <dd className="font-semibold text-ink">
                     {trip.vehicle.model}
                   </dd>
-                  <dd
-                    dir="ltr"
-                    className="inline-block text-[11px] tracking-wide text-muted"
-                  >
-                    {trip.vehicle.plate_number}
+                  <dd className="mt-0.5">
+                    <PlateNumber
+                      value={trip.vehicle.plate_number}
+                      className="text-[11px] tracking-wide text-muted"
+                    />
                   </dd>
                 </div>
               </div>

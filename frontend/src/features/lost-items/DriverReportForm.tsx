@@ -160,13 +160,14 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
     ) : null;
 
   return (
-    <Card className="p-5 sm:p-6">
+    <Card dir="rtl" className="p-5 sm:p-6">
       <h2 className="mb-1 text-lg font-bold">ثبت گزارش شیء پیداشده</h2>
       <p className="mb-5 text-xs leading-5 text-muted">
         همه فیلدها، از جمله وسیله نقلیه، الزامی هستند؛ فیلدهای دارای{' '}
         <span className="text-red-600">*</span> را کامل کنید.
       </p>
       <form
+        dir="rtl"
         onSubmit={handleCreate}
         noValidate
         autoComplete="off"
@@ -288,9 +289,7 @@ export function DriverReportForm({ onSuccess }: DriverReportFormProps) {
           {fieldError('foundAt')}
         </div>
         <label className="text-sm font-medium text-ink md:col-span-2">
-          <span className={requiredLabelClass}>
-            نشانه خصوصی (فقط پشتیبانی)
-          </span>
+          <span className={requiredLabelClass}>نشانه خصوصی (فقط پشتیبانی)</span>
           <input
             value={values.privateMarker}
             required

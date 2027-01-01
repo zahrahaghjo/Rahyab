@@ -22,9 +22,10 @@ import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
 import { JalaliDateTimePicker } from '../../components/common/JalaliDateTimePicker';
 import { Modal } from '../../components/common/Modal';
+import { PlateNumber } from '../../components/common/PlateNumber';
 import { SelectField } from '../../components/common/SelectField';
 import type { SelectFieldOption } from '../../components/common/SelectField';
-import { formatDateTime } from '../../utils/formatDate';
+import { formatDate, formatDateTime, formatTime } from '../../utils/formatDate';
 import { agentItemTypeLabels } from '../cases/agentFixtures';
 import { itemTypeMeta } from '../cases/presentation';
 import { foundItemStatusLabels, foundItemStatusTones } from './agentFixtures';
@@ -220,7 +221,7 @@ export function ReportRow({
   return (
     <tbody className="block overflow-hidden rounded-2xl border border-line/80 bg-surface shadow-card md:table-row-group md:overflow-visible md:rounded-none md:border-0 md:bg-transparent md:shadow-none">
       <tr className="block md:table-row md:transition-colors md:hover:bg-page/30">
-        <td className="block px-4 pb-1.5 pt-4 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 pb-1.5 pt-4 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span
             className="whitespace-nowrap font-mono text-sm font-semibold text-brand md:text-[13px]"
             dir="ltr"
@@ -229,70 +230,85 @@ export function ReportRow({
           </span>
         </td>
         <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
-          <span className="text-xs text-muted md:hidden">خودرو: </span>
-          {vehicle ? (
-            <span className="inline-flex flex-wrap items-center gap-x-1 text-ink md:whitespace-nowrap md:text-[13px]">
-              <span>{vehicle.model}</span>
-              <span aria-hidden="true">·</span>
-              <bdi dir="ltr">{vehicle.plate_number}</bdi>
+          <div className="flex items-start gap-2">
+            <span className="shrink-0 text-xs leading-5 text-muted md:hidden">
+              خودرو:
             </span>
-          ) : vehiclesLoading ? (
-            <span className="text-xs text-muted">در حال دریافت…</span>
-          ) : vehiclesError ? (
-            <span className="text-xs text-red-700">
-              دریافت خودرو ناموفق بود
-            </span>
-          ) : (
-            <span className="text-xs text-muted">خودرو یافت نشد</span>
-          )}
+            {vehicle ? (
+              <div className="flex min-w-0 flex-col items-start gap-1">
+                <span className="text-sm font-medium leading-5 text-ink md:text-[13px]">
+                  {vehicle.model}
+                </span>
+                <PlateNumber
+                  value={vehicle.plate_number}
+                  className="rounded-md bg-page px-2 py-0.5 text-[11px] font-semibold leading-5 text-ink ring-1 ring-inset ring-line/80"
+                />
+              </div>
+            ) : vehiclesLoading ? (
+              <span className="text-xs text-muted">در حال دریافت…</span>
+            ) : vehiclesError ? (
+              <span className="text-xs text-red-700">
+                دریافت خودرو ناموفق بود
+              </span>
+            ) : (
+              <span className="text-xs text-muted">خودرو یافت نشد</span>
+            )}
+          </div>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:w-[24%] md:min-w-[11rem] md:max-w-[22rem] md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">شرح: </span>
-          <p className="text-sm leading-6 text-ink md:text-[13px] md:leading-6">
+          <p className="text-sm leading-6 text-ink md:text-[13px] md:leading-6 md:[overflow-wrap:anywhere]">
             {report.description}
           </p>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">نوع وسیله: </span>
           <span className="inline-flex whitespace-nowrap rounded-lg bg-page px-2.5 py-1 text-xs font-medium text-ink">
             {agentItemTypeLabels[report.item_type] ?? report.item_type}
           </span>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">وضعیت گزارش:</span>
           <Badge tone={report.status === 'active' ? 'success' : 'neutral'}>
             {report.status === 'active' ? 'فعال' : 'ادغام‌شده'}
           </Badge>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">وضعیت شیء: </span>
           <Badge tone={foundItemStatusTones[report.item_status]}>
             {foundItemStatusLabels[report.item_status]}
           </Badge>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">محل پیدا شدن: </span>
-          <span className="inline-flex items-center gap-1.5 text-ink md:text-[13px]">
+          <span className="inline-flex items-start gap-1.5 text-ink md:text-[13px] md:leading-5">
             <MapPin
               size={13}
               aria-hidden="true"
-              className="shrink-0 text-muted"
+              className="mt-0.5 shrink-0 text-muted"
             />
-            <span>{report.location}</span>
+            <span className="[overflow-wrap:anywhere]">{report.location}</span>
           </span>
         </td>
-        <td className="block px-4 py-1.5 align-top md:table-cell md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block px-4 py-1.5 align-top md:table-cell md:align-middle md:border-b md:border-line/70 md:px-3 md:py-4 md:text-right">
           <span className="text-xs text-muted md:hidden">زمان پیدا شدن: </span>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink md:text-[13px]">
+          <span className="inline-flex items-start gap-1.5 text-ink md:text-[13px]">
             <Clock3
               size={13}
               aria-hidden="true"
-              className="shrink-0 text-muted"
+              className="mt-1 shrink-0 text-muted"
             />
-            <span>{formatDateTime(report.found_at)}</span>
+            <span className="flex flex-col gap-0.5 leading-5">
+              <span className="whitespace-nowrap">
+                {formatDate(report.found_at)}
+              </span>
+              <span className="whitespace-nowrap text-xs text-muted">
+                {formatTime(report.found_at)}
+              </span>
+            </span>
           </span>
         </td>
-        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 align-top md:table-cell md:w-0 md:whitespace-nowrap md:border-b md:border-t-0 md:border-line/70 md:px-3 md:py-4 md:text-right">
+        <td className="block border-t border-line/70 px-4 py-3 last:pb-4 align-top md:table-cell md:align-middle md:whitespace-nowrap md:border-b md:border-t-0 md:border-line/70 md:px-3 md:py-4 md:text-right">
           <div className="flex items-center gap-1.5">
             <div className="group relative">
               <button
@@ -393,6 +409,7 @@ export function ReportRow({
               <span className="text-red-600">*</span> الزامی هستند.
             </p>
             <form
+              dir="rtl"
               className="grid gap-x-4 gap-y-3.5 md:grid-cols-2"
               noValidate
               onSubmit={(event) => {

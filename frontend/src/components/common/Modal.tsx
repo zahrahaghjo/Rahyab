@@ -42,6 +42,7 @@ export function Modal({
       }}
     >
       <div
+        dir="rtl"
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
