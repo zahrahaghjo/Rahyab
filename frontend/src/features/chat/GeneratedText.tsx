@@ -11,18 +11,27 @@ export function GeneratedText({ text, live }: GeneratedTextProps) {
   const progressive =
     live && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const pending = progressive && shown < words.length;
-  // Smooth bursts of SSE deltas without delaying the network reader.
-  const step = Math.max(1, Math.ceil(words.length / 30));
+
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setInterval(() => setShown((n) => n + step), 55);
+
+    const timer = window.setInterval(() => {
+      setShown((count) => count + 1);
+    }, 45);
+
     return () => window.clearInterval(timer);
-  }, [pending, step]);
+  }, [pending]);
 
   if (live !== undefined) {
     return (
       <span className="text-generate">
-        {pending ? words.slice(0, shown).join('') : text}
+        {progressive
+          ? words.slice(0, shown).map((word, index) => (
+              <span key={index} className="text-generate-word">
+                {word}
+              </span>
+            ))
+          : text}
       </span>
     );
   }
@@ -31,9 +40,11 @@ export function GeneratedText({ text, live }: GeneratedTextProps) {
     <span className="text-generate">
       {text.split(/(\s+)/).map((token, index) => {
         if (!token) return null;
+
         if (/^\s+$/.test(token)) {
           return <Fragment key={index}>{token}</Fragment>;
         }
+
         return (
           <span
             key={index}
