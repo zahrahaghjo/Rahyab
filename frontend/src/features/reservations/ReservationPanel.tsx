@@ -18,6 +18,7 @@ import {
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
+import { SelectField } from '../../components/common/SelectField';
 import { useScopedDraft } from '../../hooks/useScopedDraft';
 import { useAuth } from '../auth';
 import type { AgentCaseDetail } from '../cases/types';
@@ -284,31 +285,30 @@ export function ReservationPanel({
             <p className="text-xs text-muted">در حال دریافت گزینه‌های مشابه…</p>
           ) : freeMatches.length > 0 ? (
             <>
-              <label className="block text-xs font-semibold text-ink">
+              <div className="text-xs font-semibold text-ink">
                 انتخاب گزارشِ دارای مورد مشابه
-                <select
+                <SelectField
+                  className="mt-1.5"
+                  ariaLabel="انتخاب گزارشِ دارای مورد مشابه"
                   value={selectedItemId}
-                  onChange={(event) => {
-                    setSelectedItemId(event.target.value);
+                  disabled={busy}
+                  options={[
+                    { value: '', label: 'یک گزارش را انتخاب کنید' },
+                    ...freeMatches.map((match) => ({
+                      value: match.found_item.id,
+                      label: `${
+                        match.found_item.reports
+                          .map((report) => report.tracking_code)
+                          .join('، ') || match.found_item.id.slice(0, 8)
+                      } — ${match.found_item.description} (امتیاز ${match.score})`,
+                    })),
+                  ]}
+                  onChange={(value) => {
+                    setSelectedItemId(value);
                     reserveKey.current = null;
                   }}
-                  disabled={busy}
-                  className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-normal outline-none focus:border-brand"
-                >
-                  <option value="">یک گزارش را انتخاب کنید</option>
-                  {freeMatches.map((match) => (
-                    <option
-                      key={match.found_item.id}
-                      value={match.found_item.id}
-                    >
-                      {match.found_item.reports
-                        .map((report) => report.tracking_code)
-                        .join('، ') || match.found_item.id.slice(0, 8)}{' '}
-                      — {match.found_item.description} (امتیاز {match.score})
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
               <label className="block text-xs font-semibold text-ink">
                 دلیل رزرو <span className="text-red-600">(الزامی)</span>
                 <textarea
