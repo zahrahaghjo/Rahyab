@@ -71,6 +71,12 @@ function createServer(options?: {
         return jsonResponse(agent);
       }
 
+      if (path === '/api/v1/vehicles' && method === 'GET') {
+        return jsonResponse([
+          { id: vehicleId, model: 'سمند', plate_number: 'ایران ۱۲۳ ـ ۴۵' },
+        ]);
+      }
+
       if (path === '/api/v1/found-reports' && method === 'GET') {
         requests.push({ method, path, url });
         const search = new URL(url);
@@ -111,7 +117,7 @@ function createServer(options?: {
           tracking_code: 'F-777888',
           found_item_id: 'found-item-created',
           item_status: 'free',
-          vehicle_id: (body.vehicle_id as string | null) ?? null,
+          vehicle_id: String(body.vehicle_id),
           item_type: body.item_type as FoundReport['item_type'],
           description: String(body.description),
           location: String(body.location),
@@ -173,8 +179,17 @@ async function openForm() {
   return screen.findByRole('heading', { name: 'ثبت گزارش شیء پیداشده' });
 }
 
-function fillValidForm() {
-  fireEvent.change(screen.getByLabelText(/شناسه وسیله/), {
+async function fillValidForm() {
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.change(screen.getByRole('combobox', { name: 'وسیله نقلیه' }), {
     target: { value: vehicleId },
   });
   fireEvent.change(screen.getByRole('combobox', { name: 'نوع وسیله' }), {
@@ -192,11 +207,40 @@ function fillValidForm() {
 }
 
 describe('Driver report registration form', () => {
+  it('searches vehicles by plate from the opened vehicle dropdown', async () => {
+    renderPage(createServer());
+    await openForm();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'انتخاب وسیله نقلیه' }),
+    );
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'جست‌وجوی خودرو با شماره پلاک' }),
+      { target: { value: '۱۲۳۴۵' } },
+    );
+
+    const vehicleOption = await within(
+      await screen.findByRole('listbox', { name: 'وسیله نقلیه' }),
+    ).findByRole('option', { name: /سمند.*ایران ۱۲۳ ـ ۴۵/ });
+    fireEvent.click(vehicleOption);
+
+    expect(
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).value,
+    ).toBe(vehicleId);
+    expect(
+      screen.queryByRole('searchbox', { name: 'جست‌وجوی خودرو با شماره پلاک' }),
+    ).toBeNull();
+  });
+
   it('creates a report with the backend schema and shows the returned tracking code', async () => {
     const server = createServer();
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
     expect(await screen.findByText('گزارش شیء پیداشده ثبت شد.')).not.toBeNull();
@@ -231,13 +275,47 @@ describe('Driver report registration form', () => {
     );
   });
 
+  it('requires choosing a registered vehicle before submission', async () => {
+    const server = createServer();
+    renderPage(server);
+    await openForm();
+    fireEvent.change(screen.getByRole('combobox', { name: 'نوع وسیله' }), {
+      target: { value: 'electronics' },
+    });
+    fireEvent.change(
+      screen.getByLabelText(/شرح وسیله و نشانه‌های قابل‌تشخیص/),
+      {
+        target: { value: 'هندزفری سفید در محفظه شارژ' },
+      },
+    );
+    fireEvent.change(screen.getByLabelText('محل پیدا شدن'), {
+      target: { value: 'ردیف آخر خودرو' },
+    });
+    fireEvent.change(screen.getByLabelText(/نشانه خصوصی/), {
+      target: { value: 'خط باریک روی در محفظه' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
+
+    expect(
+      await screen.findByText('وسیله نقلیه را انتخاب کنید.'),
+    ).not.toBeNull();
+    expect(server.postRequests).toHaveLength(0);
+  });
+
   it('finds a newly created report by its generated tracking code', async () => {
     const server = createServer();
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
-    await screen.findByText('F-777888');
+    expect(await screen.findByText('گزارش شیء پیداشده ثبت شد.')).not.toBeNull();
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText('گزارش‌های رانندگان')).getByText(
+          'F-777888',
+        ),
+      ).not.toBeNull(),
+    );
 
     fireEvent.change(
       screen.getByRole('textbox', {
@@ -262,7 +340,7 @@ describe('Driver report registration form', () => {
     const server = createServer();
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
     await screen.findByText('گزارش شیء پیداشده ثبت شد.');
 
@@ -281,7 +359,11 @@ describe('Driver report registration form', () => {
       (screen.getByLabelText(/نشانه خصوصی/) as HTMLInputElement).value,
     ).toBe('');
     expect(
-      (screen.getByLabelText(/شناسه وسیله/) as HTMLInputElement).value,
+      (
+        screen.getByRole('combobox', {
+          name: 'وسیله نقلیه',
+        }) as HTMLSelectElement
+      ).value,
     ).toBe('');
     expect(
       (
@@ -296,7 +378,7 @@ describe('Driver report registration form', () => {
     const server = createServer();
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
 
     const trigger = screen.getByRole('button', { name: 'زمان پیدا شدن' });
     const initialLabel = trigger.textContent;
@@ -336,6 +418,7 @@ describe('Driver report registration form', () => {
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
     expect(await screen.findByText('شرح وسیله را وارد کنید.')).not.toBeNull();
+    expect(screen.getByText('وسیله نقلیه را انتخاب کنید.')).not.toBeNull();
     expect(screen.getByText('محل پیدا شدن را وارد کنید.')).not.toBeNull();
     expect(screen.getByText('نشانه خصوصی را وارد کنید.')).not.toBeNull();
     expect(screen.getByText('زمان پیدا شدن را وارد کنید.')).not.toBeNull();
@@ -346,18 +429,12 @@ describe('Driver report registration form', () => {
     const server = createServer();
     renderPage(server);
     await openForm();
-    fillValidForm();
-    fireEvent.change(screen.getByLabelText(/شناسه وسیله/), {
-      target: { value: 'not-a-uuid' },
-    });
+    await fillValidForm();
     fireEvent.change(screen.getByLabelText('محل پیدا شدن'), {
       target: { value: 'x'.repeat(256) },
     });
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
-    expect(
-      await screen.findByText('شناسه وسیله باید یک UUID معتبر باشد.'),
-    ).not.toBeNull();
     expect(
       screen.getByText('محل پیدا شدن نباید بیشتر از ۲۵۵ نویسه باشد.'),
     ).not.toBeNull();
@@ -380,7 +457,7 @@ describe('Driver report registration form', () => {
     });
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
     expect(
@@ -409,7 +486,7 @@ describe('Driver report registration form', () => {
           tracking_code: 'F-999000',
           found_item_id: 'found-item-retry',
           item_status: 'free',
-          vehicle_id: null,
+          vehicle_id: vehicleId,
           item_type: 'electronics',
           description: 'هندزفری سفید در محفظه شارژ',
           location: 'ردیف آخر خودرو',
@@ -426,7 +503,7 @@ describe('Driver report registration form', () => {
     });
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
 
     expect(
@@ -455,7 +532,7 @@ describe('Driver report registration form', () => {
           tracking_code: 'F-111222',
           found_item_id: 'found-item-once',
           item_status: 'free',
-          vehicle_id: null,
+          vehicle_id: vehicleId,
           item_type: 'electronics',
           description: 'هندزفری سفید در محفظه شارژ',
           location: 'ردیف آخر خودرو',
@@ -472,7 +549,7 @@ describe('Driver report registration form', () => {
     });
     renderPage(server);
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     const submit = screen.getByRole('button', { name: /ثبت گزارش/ });
     fireEvent.click(submit);
     fireEvent.click(submit);
@@ -494,7 +571,7 @@ describe('Driver report registration form', () => {
     renderPage(server);
     const clue = 'خط باریک روی در محفظه';
     await openForm();
-    fillValidForm();
+    await fillValidForm();
     fireEvent.click(screen.getByRole('button', { name: /ثبت گزارش/ }));
     await screen.findAllByText('F-777888');
 

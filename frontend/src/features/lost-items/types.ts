@@ -3,6 +3,12 @@ import type { CaseStatus, ItemType } from '../cases/types';
 export type FoundItemStatus = 'free' | 'reserved' | 'delivered';
 export type FoundReportStatus = 'active' | 'merged';
 
+export interface VehicleOption {
+  id: string;
+  model: string;
+  plate_number: string;
+}
+
 export interface MatchReason {
   field: string;
   message: string;
@@ -13,7 +19,7 @@ export interface FoundReport {
   tracking_code: string;
   found_item_id: string;
   item_status: FoundItemStatus;
-  vehicle_id: string | null;
+  vehicle_id: string;
   item_type: ItemType;
   description: string;
   location: string;
@@ -24,7 +30,7 @@ export interface FoundReport {
 
 export interface FoundItem {
   id: string;
-  vehicle_id: string | null;
+  vehicle_id: string;
   item_type: ItemType;
   description: string;
   location: string;
@@ -55,7 +61,7 @@ export interface FoundItemCreatedResponse {
 }
 
 export interface FoundItemCreateInput {
-  vehicle_id?: string | null;
+  vehicle_id: string;
   item_type: ItemType;
   description: string;
   location: string;
@@ -64,7 +70,7 @@ export interface FoundItemCreateInput {
 }
 
 export interface FoundItemUpdateInput {
-  vehicle_id?: string | null;
+  vehicle_id?: string;
   item_type?: ItemType;
   description?: string;
   location?: string;
@@ -73,7 +79,7 @@ export interface FoundItemUpdateInput {
 }
 
 export interface FoundReportUpdateInput {
-  vehicle_id?: string | null;
+  vehicle_id?: string;
   item_type?: ItemType;
   description?: string;
   location?: string;

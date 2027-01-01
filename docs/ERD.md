@@ -34,8 +34,8 @@ erDiagram
 - `trips`: passenger, vehicle, optional driver name, start/end time.
 - `cases`: passenger, trip, optional assigned agent, unique tracking code, item type, description, status, assignment version, revision, timestamps.
 - `messages`: case, optional sender, role, visibility, content, optional client message ID, stream status, timestamp. Partial unique index on `(case_id, client_message_id)` when present.
-- `found_items`: optional vehicle, item type, description, location, private marker, status, found time, optional canonical-item reference for merged aliases.
-- `found_reports`: unique tracking code, physical item, optional vehicle, copied report details, status, optional self-reference to merged report, merge actor/reason/time.
+- `found_items`: required vehicle, item type, description, location, private marker, status, found time, optional canonical-item reference for merged aliases.
+- `found_reports`: unique tracking code, physical item, required vehicle, copied report details, status, optional self-reference to merged report, merge actor/reason/time.
 - `reservations`: physical item, optional report, agent, case, status, reason, cancellation reason, lifecycle timestamps. Partial unique indexes permit one active reservation per item and per case.
 - `case_history`: case, optional reservation, actor, previous/new agent, event, optional idempotency key, reason, timestamp. Partial unique key per case when supplied.
 - `case_summaries`: case, creator/reviewer, content, suggested question, source message count, version, status, review and timestamps.
@@ -50,6 +50,8 @@ erDiagram
 - Deletion is restricted for historical business records in the current foreign keys; preserve auditability.
 
 ## Schema notes and remaining work
+
+- Migration `e61a7f2c9b30` requires a vehicle for physical found items and driver reports. It refuses to run if existing rows have `vehicle_id IS NULL`; assign each such record to a verified vehicle before upgrading. It does not invent vehicle identities or rewrite historical data.
 
 - Migration `9c2f7a41d6b8` adds the unique `cases.tracking_code` and non-negative general `cases.revision`. Existing `assignment_version` still covers assignment changes. Case `description` remains for creation/read responses, while the initial public passenger message is the conversation record.
 - Define canonical physical-item resolution for merged reports, with cycle prevention and alias lookup.
