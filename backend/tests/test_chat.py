@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from app.core.config import settings
 from app.models import Case, ChatAttempt, Message, RealtimeEvent
 from app.modules.auth.security import create_access_token
+from app.modules.chat.attempts import recover_interrupted_streams
 
 pytestmark = pytest.mark.asyncio
 
@@ -96,6 +97,50 @@ async def test_login_and_history(client, case_id):
     assert "private note" not in response.text
     assert (await client.post("/api/v1/auth/logout")).status_code == 204
     await check_denied(client, case_id, 401, "UNAUTHORIZED")
+
+
+async def test_restart_recovers_orphaned_streaming_reply(
+    client, case_id, session_factory
+):
+    async with session_factory.begin() as session:
+        question = await session.scalar(
+            select(Message).where(
+                Message.case_id == case_id, Message.role == "passenger"
+            )
+        )
+        reply = Message(
+            case_id=case_id,
+            role="assistant",
+            visibility="public",
+            content="",
+            stream_status="streaming",
+        )
+        session.add(reply)
+        await session.flush()
+        session.add(
+            ChatAttempt(
+                reply_id=reply.id,
+                source_id=question.id,
+                question_id=question.id,
+                assignment_version=0,
+            )
+        )
+        reply_id = reply.id
+
+    assert await recover_interrupted_streams(session_factory) == 1
+
+    async with session_factory() as session:
+        saved = await session.get(Message, reply_id)
+        assert saved is not None and saved.stream_status == "failed"
+
+    await login(client, "passenger-a")
+    response = await client.get(f"/api/v1/cases/{case_id}/messages")
+    assert response.status_code == 200
+    reply_row = next(
+        item for item in response.json()["items"] if item["id"] == str(reply_id)
+    )
+    assert reply_row["stream_status"] == "failed"
+    assert reply_row["can_retry"] is True
 
 
 async def test_missing_invalid_expired_cookies(client, accounts_and_trips, monkeypatch):

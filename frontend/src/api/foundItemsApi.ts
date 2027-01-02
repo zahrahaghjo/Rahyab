@@ -119,14 +119,17 @@ export const foundItemsApi = baseApi.injectEndpoints({
         body,
       }),
       async onQueryStarted({ reportId }, { dispatch, queryFulfilled }) {
+        let itemId: string;
         try {
-          await queryFulfilled;
+          const { data } = await queryFulfilled;
+          itemId = data.found_item_id;
         } catch {
           return;
         }
         dispatch(
           foundItemsApi.util.invalidateTags([
             { type: 'FoundItem', id: 'LIST' },
+            { type: 'FoundItem', id: itemId },
             { type: 'FoundReport', id: 'LIST' },
             { type: 'FoundReport', id: reportId },
             { type: 'FoundReport', id: `MATCHES-${reportId}` },
