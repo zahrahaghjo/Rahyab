@@ -212,7 +212,7 @@ function createChatServer(
 function renderThread(server: ChatServer, initialClientId?: string) {
   vi.stubGlobal('fetch', server.fetchMock);
   const store = createAppStore();
-  render(
+  return render(
     <Provider store={store}>
       <ChatThread caseId={caseId} initialClientId={initialClientId} />
     </Provider>,
@@ -773,6 +773,54 @@ it('starts the saved report once in StrictMode and recognizes fragmented Persian
   expect(server.streamRequests.map((r) => r.body)).toEqual([
     { initial_message_id: 'q' },
   ]);
+});
+
+it('keeps a failed passenger draft in account-scoped storage until streaming is accepted', async () => {
+  window.localStorage.clear();
+  try {
+    const server = createChatServer([]);
+    const first = renderThread(server);
+    await screen.findByText('هنوز پیامی در این پرونده ثبت نشده است.');
+    const textarea = screen.getByLabelText('متن پیام');
+    fireEvent.change(textarea, { target: { value: 'پیام ذخیره‌نشده' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('alert').textContent,
+      ).toContain('وضعیت پاسخ را دوباره بررسی کنید.'),
+    );
+    expect((screen.getByLabelText('متن پیام') as HTMLTextAreaElement).value).toBe(
+      'پیام ذخیره‌نشده',
+    );
+    expect(
+      window.localStorage.getItem('rahyab:draft:anonymous:case:case-1:chat'),
+    ).toBe('پیام ذخیره‌نشده');
+    first.unmount();
+
+    server.onStream = () =>
+      sseResponse([
+        { event: 'message_start', data: { message_id: 'assistant-1' } },
+        { event: 'text_delta', data: { text: 'پاسخ' } },
+        { event: 'message_end', data: { message_id: 'assistant-1' } },
+      ]);
+    renderThread(server);
+    await screen.findByText('هنوز پیامی در این پرونده ثبت نشده است.');
+    expect(
+      (screen.getByLabelText('متن پیام') as HTMLTextAreaElement).value,
+    ).toBe('پیام ذخیره‌نشده');
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال پیام' }));
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('متن پیام') as HTMLTextAreaElement).value,
+      ).toBe(''),
+    );
+    expect(
+      window.localStorage.getItem('rahyab:draft:anonymous:case:case-1:chat'),
+    ).toBeNull();
+  } finally {
+    window.localStorage.clear();
+  }
 });
 
 it('rejects premature EOF after text without a matching message_end', async () => {

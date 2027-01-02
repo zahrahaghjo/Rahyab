@@ -110,7 +110,7 @@ ruff format --check backend/app/core tests
 pytest
 ```
 
-Pytest discovers tests under `tests/`; `pyproject.toml` configures the backend import path and asyncio mode. Tests for database-dependent behavior must use the configured test database and must not point at a developer's data.
+Pytest discovers tests under `tests/` and `backend/tests/`; `pyproject.toml` configures the backend import path and asyncio mode. Tests for database-dependent behavior must use the configured test database (`TEST_DATABASE_URL`) and must not point at a developer's data.
 
 Run the SQL-input regression checks explicitly with:
 

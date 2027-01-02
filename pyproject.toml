@@ -7,6 +7,6 @@ src = ["backend", "tests"]
 select = ["E4", "E7", "E9", "F"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "backend/tests"]
 pythonpath = ["backend"]
 asyncio_mode = "auto"

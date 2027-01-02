@@ -939,3 +939,112 @@ async def test_delivered_case_cannot_be_closed_again(
         assert reservation is not None and reservation.status == "delivered"
         assert case is not None and case.status == "closed"
         assert delivered_history == []
+
+
+async def test_passenger_sees_reservation_result_without_agent_reason(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserve_reason = "Secret reservation reason"
+    cancel_reason = "Secret cancellation reason"
+    reserved = await client.post(
+        "/api/v1/reservations",
+        json={
+            "case_id": str(case_id),
+            "found_item_id": str(item_id),
+            "reason": reserve_reason,
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert reserved.status_code == 201
+    reservation_id = reserved.json()["id"]
+    cancelled = await client.post(
+        f"/api/v1/reservations/{reservation_id}/cancel",
+        json={"reason": cancel_reason, "idempotency_key": str(uuid4())},
+    )
+    assert cancelled.status_code == 200
+    await login_as(client, "passenger-a", "passenger-a-password")
+    response = await client.get(f"/api/v1/cases/{case_id}/messages")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    system_messages = [item for item in items if item["role"] == "system"]
+    assert [item["content"] for item in system_messages] == [
+        "رزرو وسیلهٔ جامانده لغو شد.",
+        "وسیلهٔ جامانده برای پروندهٔ شما رزرو شد.",
+    ]
+    assert reserve_reason not in response.text
+    assert cancel_reason not in response.text
+
+
+async def test_case_detail_prefers_new_active_reservation_after_cancel(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    first = await reserve_item(client, case_id, item_id, uuid4())
+    assert first.status_code == 201
+    cancelled = await client.post(
+        f"/api/v1/reservations/{first.json()['id']}/cancel",
+        json={"reason": "Wrong item", "idempotency_key": str(uuid4())},
+    )
+    assert cancelled.status_code == 200
+    second = await reserve_item(client, case_id, item_id, uuid4())
+    assert second.status_code == 201
+    detail = await client.get(f"/api/v1/cases/{case_id}")
+    assert detail.status_code == 200
+    reservation = detail.json()["reservation"]
+    assert reservation["id"] == second.json()["id"]
+    assert reservation["status"] == "active"
+
+
+async def test_close_without_handover_notifies_passenger_reservation_cancelled(
+    client: AsyncClient,
+    session_factory,
+    accounts_and_trips: dict[str, UUID],
+) -> None:
+    case_id, item_id = await make_case_and_item(
+        session_factory,
+        accounts_and_trips["agent_id"],
+        accounts_and_trips["passenger_a_id"],
+        accounts_and_trips["passenger_a_shared_trip_id"],
+    )
+    await login_as(client, "agent-a", "agent-a-password")
+    reserved = await reserve_item(client, case_id, item_id, uuid4())
+    assert reserved.status_code == 201
+    reason = "Secret close reason"
+    closed = await client.patch(
+        f"/api/v1/cases/{case_id}/status",
+        json={
+            "status": "closed",
+            "reason": reason,
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert closed.status_code == 200
+
+    await login_as(client, "passenger-a", "passenger-a-password")
+    response = await client.get(f"/api/v1/cases/{case_id}/messages")
+    assert response.status_code == 200
+    system_messages = {
+        item["content"] for item in response.json()["items"] if item["role"] == "system"
+    }
+    assert system_messages == {
+        "وسیلهٔ جامانده برای پروندهٔ شما رزرو شد.",
+        "رزرو وسیلهٔ جامانده لغو شد.",
+    }
+    assert reason not in response.text

@@ -42,6 +42,31 @@ def _key(operation: str, key: UUID) -> str:
     return f"{operation}:{key}"
 
 
+RESERVED_MESSAGE = "وسیلهٔ جامانده برای پروندهٔ شما رزرو شد."
+CANCELLED_MESSAGE = "رزرو وسیلهٔ جامانده لغو شد."
+
+
+async def _notify_passenger(session: AsyncSession, case: Case, content: str) -> None:
+    message = Message(
+        case_id=case.id,
+        sender_id=None,
+        role="system",
+        visibility="public",
+        content=content,
+        stream_status="completed",
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(message)
+    await session.flush()
+    await session.refresh(message)
+    record_event(
+        session,
+        case_id=case.id,
+        event_type="message.created",
+        payload={"message": PublicMessage.model_validate(message).model_dump(mode="json")},
+    )
+
+
 async def _locked_case(session: AsyncSession, case_id: UUID, agent_id: UUID) -> Case:
     case = await session.scalar(
         select(Case).where(Case.id == case_id).with_for_update()
@@ -247,6 +272,7 @@ async def reserve(
             )
         )
         await session.flush()
+        await _notify_passenger(session, case, RESERVED_MESSAGE)
         _record_case_change(session, case)
         return _response(reservation, case.revision)
 
@@ -328,6 +354,7 @@ async def cancel(
             )
         )
         await session.flush()
+        await _notify_passenger(session, case, CANCELLED_MESSAGE)
         _record_case_change(session, case)
         return _response(reservation, case.revision)
 
@@ -535,6 +562,7 @@ async def close_case_without_handover(
                     reason=reason,
                 )
             )
+            await _notify_passenger(session, case, CANCELLED_MESSAGE)
 
         case.status = "closed"
         case.revision += 1

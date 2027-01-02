@@ -374,7 +374,7 @@ async def get_agent_case(
     reservation = await session.scalar(
         select(Reservation)
         .where(Reservation.case_id == case.id)
-        .order_by(Reservation.status == "active", Reservation.reserved_at.desc())
+        .order_by((Reservation.status == "active").desc(), Reservation.reserved_at.desc())
         .limit(1)
     )
     summary = _agent_case_summary(case, agent, passenger, latest_message)

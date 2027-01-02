@@ -7,7 +7,14 @@ import {
   Send,
   UserRound,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { FormEvent } from 'react';
 
 import { useLazyGetCaseMessagesQuery } from '../../api/casesApi';
@@ -15,6 +22,8 @@ import { chatApi, type Send as StreamRequest } from '../../api/chat';
 import { Button } from '../../components/common/Button';
 import { ErrorState } from '../../components/common/ErrorState';
 import { LoadingState } from '../../components/common/LoadingState';
+import { useScopedDraft } from '../../hooks/useScopedDraft';
+import { AuthContext } from '../auth/authContext';
 import { useRealtimeEvent, useRealtimeResync } from '../realtime';
 import { formatTime } from '../../utils/formatDate';
 import { GeneratedText } from './GeneratedText';
@@ -43,8 +52,12 @@ export function ChatThread({
 }: ChatThreadProps) {
   const [fetchPage] = useLazyGetCaseMessagesQuery();
   const api = useMemo(() => chatApi(caseId), [caseId]);
+  const auth = useContext(AuthContext);
+  const [draft, setDraft, clearDraft] = useScopedDraft(
+    auth?.user?.id,
+    `case:${caseId}:chat`,
+  );
   const [messages, setMessages] = useState<CaseMessage[]>([]);
-  const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [sending, setSending] = useState(false);
@@ -149,7 +162,7 @@ export function ChatThread({
         );
         setMessages((current) => mergeMessages(current, [message]));
         pendingFollowup.current = null;
-        setDraft('');
+        clearDraft();
       } catch {
         setSendError('ارسال پیام به پشتیبانی ناموفق بود. دوباره تلاش کنید.');
       } finally {
@@ -160,7 +173,6 @@ export function ChatThread({
     }
 
     const clientMessageId = crypto.randomUUID();
-    setDraft('');
     setMessages((current) =>
       mergeMessages(current, [
         {
@@ -175,22 +187,29 @@ export function ChatThread({
       ]),
     );
 
-    await streamReply({ content, client_message_id: clientMessageId });
+    await streamReply({ content, client_message_id: clientMessageId }, true);
   }
 
   const streamReply = useCallback(
-    async (body: StreamRequest) => {
+    async (body: StreamRequest, clearDraftOnAccept = false) => {
       if (controller.current) return;
       setRetryingId('message_id' in body ? body.message_id : null);
       const abortController = new AbortController();
       controller.current = abortController;
       setSendError('');
       setSending(true);
+      let accepted = false;
       try {
         const id = await api.stream(
           body,
           abortController.signal,
-          upsertAssistant,
+          (messageId, text) => {
+            if (clearDraftOnAccept && !accepted) {
+              accepted = true;
+              clearDraft();
+            }
+            upsertAssistant(messageId, text);
+          },
         );
         setMessages((current) =>
           current.map((item) => {
@@ -213,7 +232,7 @@ export function ChatThread({
         setRefreshToken((value) => value + 1);
       }
     },
-    [api],
+    [api, clearDraft],
   );
 
   useEffect(() => {

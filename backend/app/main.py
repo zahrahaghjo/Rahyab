@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -17,11 +18,18 @@ from app.core.exception_handlers import (
     validation_exception_handler,
 )
 from app.core.exceptions import AppException
+from app.modules.chat.attempts import recover_interrupted_streams
 from app.modules.events.service import relay_forever
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        await recover_interrupted_streams()
+    except Exception:
+        logger.exception("Failed to recover interrupted assistant streams")
     relay = asyncio.create_task(relay_forever(settings.event_relay_interval_seconds))
     try:
         yield

@@ -24,7 +24,7 @@ export function GeneratedText({
 
     const timer = window.setInterval(() => {
       setShown((count) => count + 1);
-    }, 100);
+    }, 30);
 
     return () => window.clearInterval(timer);
   }, [pending]);

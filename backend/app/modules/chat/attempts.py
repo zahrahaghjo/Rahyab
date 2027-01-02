@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import AppException
 from app.database.session import SessionLocal
@@ -181,6 +181,19 @@ def expire(reply: Message | PublicMessage):
         timezone.utc
     ) - timedelta(seconds=MAX_SECONDS + 10):
         reply.stream_status = "failed"
+
+
+async def recover_interrupted_streams(
+    session_factory: async_sessionmaker[AsyncSession] = SessionLocal,
+) -> int:
+    """Mark replies orphaned by a process restart so they can be retried."""
+    async with session_factory.begin() as session:
+        result = await session.execute(
+            update(Message)
+            .where(Message.role == "assistant", Message.stream_status == "streaming")
+            .values(stream_status="failed")
+        )
+        return result.rowcount or 0
 
 
 async def current(run: Run) -> bool:

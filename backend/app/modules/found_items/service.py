@@ -164,6 +164,13 @@ async def update_report(
         raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
     for key, value in changes.items():
         setattr(report, key, value)
+    if changes and report.status == "active":
+        item = await session.scalar(
+            select(FoundItem).where(FoundItem.id == report.found_item_id).with_for_update()
+        )
+        if item is not None:
+            for key, value in changes.items():
+                setattr(item, key, value)
     await session.commit()
     await session.refresh(report)
     item_status = await session.scalar(select(FoundItem.status).where(FoundItem.id == report.found_item_id))
@@ -254,7 +261,14 @@ async def update(session: AsyncSession, item_id: UUID, body: FoundItemUpdateRequ
         raise AppException(404, "VEHICLE_NOT_FOUND", "Vehicle not found")
     for key, value in changes.items():
         setattr(item, key, value)
-    reports = list(await session.scalars(select(FoundReport).where(FoundReport.found_item_id == item_id)))
+    reports = list(
+        await session.scalars(
+            select(FoundReport).where(
+                FoundReport.found_item_id == item_id,
+                FoundReport.status == "active",
+            )
+        )
+    )
     for report in reports:
         for key in ("vehicle_id", "item_type", "description", "location", "found_at"):
             if key in changes:
